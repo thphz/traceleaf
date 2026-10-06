@@ -1,0 +1,380 @@
+# 🍃 TraceLeaf
+
+> **LLM Observability & Cost-Aware Tracing trên MongoDB**
+>
+> Theo dõi ngữ nghĩa – Tính đúng chi phí cache-aware – Chặn vòng lặp agent – Phát hiện ảo giác bất đồng bộ.
+
+[![Python 3.12](https://img.shields.io/badge/Python-3.12-3776AB?logo=python&logoColor=white)](https://www.python.org/)
+[![MongoDB 7.0+](https://img.shields.io/badge/MongoDB-%3E%3D7.0-47A248?logo=mongodb&logoColor=white)](https://www.mongodb.com/)
+[![pymongo](https://img.shields.io/badge/pymongo-4.x-4BA758)](https://pymongo.readthedocs.io/)
+[![OTel GenAI](https://img.shields.io/badge/OTel-GenAI-blueviolet)](https://opentelemetry.io/)
+[![OpenInference](https://img.shields.io/badge/OpenInference-compatible-orange)](https://github.com/Arize-ai/openinference)
+[![Status](https://img.shields.io/badge/Status-Week%201%20%E2%80%A2%20In%20Progress-yellow)](./docs/)
+[![License](https://img.shields.io/badge/License-MIT-green)](./LICENSE)
+
+📚 Đồ án môn học — *Nghiên cứu kiến trúc nền tảng LLM Observability và quản trị chi phí dựa trên MongoDB* (HUIT, 08/10 – 04/11/2026).
+
+---
+
+## 📖 Mục lục
+
+- [Vì sao TraceLeaf?](#-vì-sao-traceleaf)
+- [Tính năng nổi bật](#-tính-năng-nổi-bật)
+- [Kiến trúc tổng quan](#️-kiến-trúc-tổng-quan)
+- [Mô hình dữ liệu](#️-mô-hình-dữ-liệu)
+- [Công thức chi phí cache-aware](#-công-thức-chi-phí-cache-aware)
+- [Cấu trúc repo](#-cấu-trúc-repo)
+- [Yêu cầu hệ thống](#️-yêu-cầu-hệ-thống)
+- [Cài đặt nhanh](#-cài-đặt-nhanh)
+- [Chạy demo end-to-end](#-chạy-demo-end-to-end)
+- [Kiểm thử & bất biến](#-kiểm-thử--bất-biến)
+- [Hiệu năng & mở rộng](#-hiệu-năng--mở-rộng)
+- [Nguồn telemetry thật từ OpenCode](#-nguồn-telemetry-thật-từ-opencode)
+- [Roadmap 4 tuần](#️-roadmap-4-tuần)
+- [Đội ngũ](#-đội-ngũ)
+- [Tài liệu](#-tài-liệu)
+- [Giấy phép & đóng góp](#-giấy-phép--đóng-góp)
+
+---
+
+## 💡 Vì sao TraceLeaf?
+
+APM truyền thống chỉ biết **HTTP 200 + độ trễ**, nhưng với LLM:
+
+| Vấn đề thực tế | APM thấy gì? | TraceLeaf thấy gì? |
+|---|---|---|
+| Trả lời mượt mà nhưng **ảo giác**, sai tài liệu | ✅ 200 OK, 800ms | 🚨 `hallucination.flag=true`, score 0.92 |
+| Agent **lặp vô hạn**, đốt tiền | ✅ throughput cao | 🛑 Circuit breaker ngắt ở span #51 |
+| Prompt cache hit mà vẫn **tính tiền sai** | ❌ không biết cache | 💰 Tách `cache_read` khỏi `input` (non-double-counting) |
+| Đổi giá model theo ngày | ❌ giá cứng | 📅 Pricing theo cửa sổ `effective_from → effective_to` |
+| Không biết câu nào tốn bao nhiêu | ❌ chỉ biết tổng bill | 🔍 Cây Trace → Span tới từng tool/LLM call |
+
+**Triết lý:** mọi con số trong báo cáo đều **tái tạo được bằng script** — không có số điền tay. Chuỗi `reset → init → seed → simulate → demo` cho kết quả deterministic với `RANDOM_SEED=42`.
+
+---
+
+## ✨ Tính năng nổi bật
+
+- 🔭 **Distributed tracing chuẩn kép** — OTel GenAI (`gen_ai.*`) + OpenInference (`LLM / AGENT / TOOL / RETRIEVER / CHAIN / EMBEDDING`)
+- 💰 **Cost engine cache-aware** — công thức 4.1–4.4, case kiểm chứng `0.00753 USD`, giá động theo thời gian
+- 🚦 **Budget 3 tầng** — `50% WARN → 80% WARN → 100% HARD`, chống bắn lặp bằng `triggered[]`, atomic `$inc`
+- 🛑 **Circuit breaker** — ngắt agent loop (≥ 50 spans) + burn-rate theo phút
+- 🧠 **Hallucination worker bất đồng bộ** — Change Streams → NLI 100% (50–150ms) + LLM-as-a-Judge sampling 10%
+- 🤖 **Collector OpenCode** — ingest session agent thật → đối chiếu cost tự tính vs OpenCode báo
+- 📊 **Aggregation $percentile** — P50/P95/P99 latency + TTFT theo model (t-digest)
+- 🗄️ **Schema có validator** — `$jsonSchema` + compound/partial/TTL index + `explain()` before/after
+
+
+---
+
+## 🏗️ Kiến trúc tổng quan
+
+```mermaid
+flowchart LR
+    SIM["simulator.py - 200 traces mo phong"] --> SPANS[("spans - pending")]
+    OC["opencode_collector.py - session agent that"] --> SPANS
+    SPANS -- "change stream: insert" --> WORKER["eval_worker - NLI + Judge"]
+    WORKER -- "$set completed / flag" --> SPANS
+    SPANS -- "usage + model + time" --> COST["cost_engine 4.1-4.4"]
+    COST -- "$set cost_usd, $inc trace" --> TRACES[("traces - total_cost_usd")]
+    COST -- "charge()" --> ALERT["budget_alert 50/80/100"]
+    ALERT --> BUDGET[("budgets + alerts")]
+    SPANS --> PIPE["model_report / trace_tree"]
+    TRACES --> PIPE
+    PIPE --> DEMO["run_demo.py"]
+```
+
+**Luồng sự kiện (event-driven):** các module giao tiếp **qua MongoDB, không import chéo** nhau.
+
+```text
+simulator --(insert span, status=pending)--> db.spans
+opencode_collector --(insert span that, tag=opencode)--> db.spans
+db.spans --(change stream: insert)--> eval_worker --($set completed/flag)--> db.spans
+cost_engine: doc span -> $set cost_usd -> $inc trace -> budget_alert.charge()
+budget_alert: $inc current_spend_usd -> alerts insert -> circuit_breaker_open
+```
+
+---
+
+## 🗃️ Mô hình dữ liệu
+
+Database **`traceleaf`** — toàn bộ dùng **Regular Document Collections**.
+
+| Collection | Vai trò | Trường chính |
+|---|---|---|
+| `traces` | Một phiên agent hoàn chỉnh | `workspace_id`, `conversation_id`, `total_tokens{input, output, cache_read, cache_write, reasoning}`, `total_cost_usd`, `has_hallucination`, `tags[]` |
+| `spans` | Từng mắt xích (LLM/TOOL/AGENT) | `trace_id`, `parent_span_id`, `span_kind`, `usage{5 loại token}`, `cost_usd`, `evaluations{hallucination, status}` |
+| `model_pricing` | Bảng giá động theo thời gian | `provider`, `model_pattern` (regex), `effective_from/to`, `rates{...}` |
+| `budgets` | Ngân sách theo workspace | `budget_limit_usd`, `current_spend_usd`, `triggered[]`, `circuit_breaker_open` |
+| `alerts` | Lịch sử cảnh báo | `level: WARN_50 / WARN_80 / HARD_100 / CIRCUIT_BREAKER` |
+
+---
+
+## 🧮 Công thức chi phí cache-aware
+
+> Nguyên tắc **non-double-counting** (OTel): `cache_read` là **tập con** của `input` — phải trừ ra trước khi nhân giá uncached. `cost_engine` raise `ValueError` nếu `cache_read > input`.
+
+```text
+(4.1)  C_span   = C_input + C_output (+ C_tool neu co)
+(4.2)  C_input  = T_uncached * P_uncached + T_cache_read * P_cache_read + T_cache_write * P_cache_write
+               voi T_uncached = T_input - T_cache_read
+(4.3)  C_output = T_output * P_standard_output + T_reasoning * P_reasoning_output
+(4.4)  C_trace  = SUM C_span(i), i = 1..k
+```
+
+Lookup giá: `model_pattern` khớp regex **VÀ** `effective_from <= start_time < effective_to` (null = vô hạn) — nhiều bản ghi thì lấy bản mới nhất.
+
+**Case kiểm chứng** (gpt-4o, kỳ Q3: uncached 2.50 / cache_read 1.25 / output 10.00):
+
+```text
+input=2100, cache_read=1536, output=420
+T_uncached = 2100 - 1536 = 564
+C_input  = (564 * 2.50 + 1536 * 1.25) / 10^6 = 0.00333
+C_output = 420 * 10.00 / 10^6                = 0.00420
+C_span ~ 0.00753 USD  (unit test assert +-1e-5)
+```
+
+Làm tròn **5 chữ số thập phân**, dung sai đối chiếu trace `1e-6`.
+
+---
+
+## 📁 Cấu trúc repo
+
+```text
+traceleaf/
+├── README.md                    # <-- bạn đang đọc
+├── .env.example                 # MONGO_URI, DB_NAME, RANDOM_SEED, ...
+├── run_demo.py                  # orchestrator end-to-end (P6)
+├── mongo/
+│   ├── 00_reset.js              # drop database (P1)
+│   ├── 01_collections.js        # createCollection + $jsonSchema (P1)
+│   ├── 03_seed.js               # model_pricing 2 kỳ + budget 5 USD + trace tĩnh (P1)
+│   └── 02_indexes.js            # compound + partial + TTL (P5)
+├── src/
+│   ├── config.py                # đọc .env, hằng số ngưỡng (ĐÃ CÓ)
+│   ├── simulator.py             # sinh trace/span + 3 ca đặc biệt (P2)
+│   ├── opencode_collector.py    # thu session thật từ OpenCode server (P2b)
+│   ├── cost_engine.py           # công thức 4.1-4.4 (P3)
+│   ├── budget_alert.py          # 3 tầng cảnh báo + circuit breaker (P4a)
+│   └── eval_worker.py           # worker NLI/judge bất đồng bộ (P4b)
+├── pipelines/
+│   ├── model_report.js          # $percentile theo model (P5)
+│   └── trace_tree.js            # tái lập cây trace (P5)
+├── tests/
+│   ├── test_cost_engine.py      # 4 case (P3)
+│   └── test_budget_alert.py     # ngưỡng 50/80/100 không lặp (P4a)
+├── results/                     # kết quả chạy phục vụ báo cáo (P5-P6)
+└── docs/                        # nghiên cứu, kế hoạch, đề cương
+```
+
+> Trạng thái hiện tại (W1): đã có `config.py` + `.env` + docs kế hoạch. Các module triển khai theo roadmap bên dưới.
+
+
+**Vì sao tách `traces` / `spans`?** Một phiên agent dài có hàng trăm span — nhét chung sẽ chạm giới hạn **16MB BSON**.
+
+---
+
+## 🖥️ Yêu cầu hệ thống
+
+| Thành phần | Yêu cầu | Ghi chú |
+|---|---|---|
+| MongoDB Community Server | **>= 7.0** (cần `$percentile`) | Khuyến nghị 8.x, chạy service local |
+| mongosh | bản mới | chạy script init/seed |
+| Python | **3.12** | `pip install pymongo python-dotenv pytest` |
+| OpenCode (tùy chọn, P2b) | bản mới | agent coding OSS = nguồn telemetry thật |
+
+> BẮT BUỘC: **single-node replica set** — Change Streams (eval worker) KHÔNG chạy trên standalone.
+
+---
+
+## 🚀 Cài đặt nhanh
+
+### 1. MongoDB single-node replica set
+
+```powershell
+# 1. Cài MongoDB Community 8.x (MSI), giữ service MongoDB (port 27017)
+# 2. Thêm vào C:\Program Files\MongoDB\Server\8.0\bin\mongod.cfg:
+# replication:
+#   replSetName: rs0
+
+# 3. Khởi động lại service (PowerShell Admin):
+Restart-Service MongoDB
+
+# 4. Khởi tạo replica set + smoke test:
+mongosh --quiet --eval "rs.initiate()"
+mongosh --quiet --eval "db.hello().isWritablePrimary"  # phải trả true
+```
+
+### 2. Python + repo
+
+```bash
+cd /d/TraceLeaf/traceleaf
+python -m venv .venv && source .venv/Scripts/activate
+pip install pymongo python-dotenv pytest
+
+cp .env.example .env
+python -c "from src.config import MONGO_URI; print(MONGO_URI)"
+```
+
+### 3. Khởi tạo database (P1)
+
+```bash
+mongosh "$MONGO_URI" mongo/00_reset.js
+mongosh "$MONGO_URI" mongo/01_collections.js
+mongosh "$MONGO_URI" mongo/03_seed.js
+mongosh --quiet --eval "db.model_pricing.countDocuments()"   # kỳ vọng: 2
+```
+
+---
+
+## 🎬 Chạy demo end-to-end
+
+```bash
+python run_demo.py            # trọn kịch bản
+python run_demo.py --step 3   # chạy riêng bước 3 để debug
+```
+
+| Bước | Việc làm | Kỳ vọng |
+|---|---|---|
+| 1 | `reset` + `init` + `seed` | 4 collections + 2 dòng giá + budget 5 USD |
+| 2 | Worker + `simulator.generate(200)` | ~600-900 spans; ca loop đúng 60 span |
+| 3 | `cost_engine` duyệt span | In 5 trace đắt nhất; SUM span = trace total |
+| 4 | Budget timeline 50/80/100 | 3 alerts, mỗi mốc đúng 1 lần |
+| 5 | Circuit breaker | Trace `agent_loop` bị chặn (~span #51) |
+| 6 | Worker | Span `pending -> completed`; trace có `has_hallucination` |
+| 7 | Aggregation | Bảng P50/P95/P99 + cost theo model |
+| 8 | Index before/after | Bảng so sánh `explain()` |
+| 9 | Tổng kết | Checklist PASS/FAIL |
+| 10 (live) | Collector OpenCode | Cây trace thật + đối chiếu cost |
+
+**Ba ca đặc biệt** (lọc qua `tags`):
+
+| Ca | tags | Mô tả | Kích hoạt gì |
+|---|---|---|---|
+| Thường | `normal` / `cached` | cache hit/miss trộn lẫn | Công thức 4.2 |
+| Lặp vô hạn | `agent_loop` | 60 span LLM liên tiếp ~120s | Circuit breaker |
+| Ảo giác | `hallucination` | 5 span mâu thuẫn ngữ cảnh | Worker gắn cờ |
+| Biên giá | `pricing_boundary` | 2 span giống hệt trước/sau `2026-10-01` | Giá động Q2 > Q3 |
+
+
+---
+
+## ✅ Kiểm thử & bất biến
+
+```bash
+pytest tests/ -v
+python run_demo.py
+```
+
+| Cấp | Phạm vi | Ngưỡng đạt |
+|---|---|---|
+| Unit | `span_cost` 4 case, `charge` ngưỡng + không lặp, `nli_score` deterministic | 100% pass, < 5s |
+| Integration | `reset->seed->generate(50)->cost->alerts->worker`; collector 1 session thật | Không exception |
+| E2E | `run_demo.py` toàn bộ | PASS 3 lần liên tiếp |
+
+**Invariant tự động:** SUM cost span = `total_cost_usd` (+-1e-6) · alerts = 3 + breaker · span `pending <= 5s -> completed` · có span `CIRCUIT_OPEN` khi chạy ca loop.
+
+---
+
+## ⚡ Hiệu năng & mở rộng
+
+```javascript
+db.traces.createIndex({ workspace_id: 1, start_time: -1 });
+db.spans.createIndex({ trace_id: 1, start_time: 1 });
+db.spans.createIndex({ "evaluations.hallucination.flag": 1, start_time: -1 },
+  { partialFilterExpression: { "evaluations.hallucination.flag": true } });
+db.spans.createIndex({ "status.code": 1, start_time: -1 },
+  { partialFilterExpression: { "status.code": { $ne: "OK" } } });
+db.spans.createIndex({ created_at: 1 },
+  { expireAfterSeconds: 1209600, partialFilterExpression: { tags: "staging" } });
+```
+
+- **Phân vị t-digest:** `$percentile` p `[0.5, 0.95, 0.99]` cho latency + TTFT theo model.
+- **Lưu trữ phân tầng:** nóng 30 ngày → ấm 90 ngày (Atlas Online Archive) → lạnh S3 Parquet; demo local dùng TTL index.
+- **Bằng chứng:** `results/explain_before.json` vs `explain_after.json` → chương 6 báo cáo.
+
+---
+
+## 🤖 Nguồn telemetry thật từ OpenCode
+
+Điểm nhấn của đồ án: ngoài dữ liệu mô phỏng còn ingest **session agent AI thật**.
+
+```bash
+npm install -g opencode@latest
+opencode serve                      # REST 127.0.0.1:4096 — OpenAPI tại /doc
+python -m src.opencode_collector
+```
+
+| Ánh xạ | OpenCode | → TraceLeaf |
+|---|---|---|
+| 1 session | `session.id` | 1 trace (`workspace_id: ws_opencode`) |
+| 1 message assistant | `modelID` + tokens + cost | 1 span LLM (`operation_name: chat`) |
+| 1 tool part | tên tool + input/output | 1 span TOOL (con của span LLM) |
+
+- **Idempotent:** span `_id = "oc_" + messageID/partID` — chạy lại không nhân đôi.
+- **Đối chiếu cost:** cost OpenCode lưu vào `io.metadata.opencode_reported_cost`; chênh lệch chỉ đến từ bảng giá.
+- **NLI chấm nội dung thật** qua change streams như thường lệ.
+
+> OpenCode phát triển nhanh — **mở `/doc` đối chiếu tên trường trước khi viết collector**, pin phiên bản, fallback luôn sẵn: simulator.
+
+
+---
+
+## 🗓️ Roadmap 4 tuần
+
+```text
+P0 moi truong -> P1 schema+seed -> P2 simulator --> P3 cost engine --+
+                                +-> P2b collector ------------------+-> P4 alerts+worker -> P5 index -> P6 demo
+```
+
+| Phase | Tuần | PIC | Nghiệm thu |
+|---|---|---|---|
+| P0 Môi trường | W1 08-09/10 | Phát | `print(MONGO_URI)` in URI |
+| P1 Schema + seed | W2 15-16/10 | Phát | `model_pricing.countDocuments() = 2` |
+| P2 Simulator | W2 16-18/10 | Vinh | `spans ~ 600-900`, loop đúng 60 span |
+| P2b Collector | W2 18-19/10 | Phát | span khớp message + tool part |
+| P3 Cost engine | W2 18-20/10 | Phát | `pytest` pass, case 0.00753 |
+| P4a Budget | W3 22-24/10 | Vinh | log đúng 3 mốc, không lặp |
+| P4b Eval worker | W3 | Phát | pending → completed trong 5s |
+| P5 Index + pipeline | W4 | Quân | bảng P50/P95/P99 + explain |
+| P6 Demo + duyệt | W4 04/11 | Phát | PASS 3 lần liên tiếp |
+
+---
+
+## 👥 Đội ngũ
+
+| Thành viên | Vai trò | Phụ trách |
+|---|---|---|
+| **Nguyễn Thành Phát** | Lõi kỹ thuật + tổng hợp | Lược đồ + cost engine + collector + worker + chương 3-5 |
+| **Trương Hoàng Phước Vinh** | Mô phỏng & cảnh báo | Simulator + budget 3 tầng + breaker + sơ đồ kiến trúc |
+| **Nguyễn Văn Quân** | Hiệu năng & minh chứng | Index + `$percentile` + explain + chương 6 + slide |
+
+Quy ước Git: nhánh `feat/<phase>-<module>` → `main` (luôn chạy được) · commit conventional · tag `w1…w4` mỗi tuần.
+
+---
+
+## 📚 Tài liệu
+
+| Tài liệu | Nội dung |
+|---|---|
+| `docs/LLM Observability Với MongoDB.md` | Nghiên cứu nền: OTel vs OpenInference, 4 chiều viễn thám, lược đồ, bảng giá động |
+| `docs/Kế hoạch chi tiết - LLM Observability với MongoDB.md` | Mục tiêu, bố cục 7 chương, lộ trình 4 tuần, đặc tả module, DoD |
+| `docs/Kế hoạch triển khai code - LLM Observability với MongoDB.md` | Implementation plan: cấu trúc repo, 6 phase, hợp đồng dữ liệu, test |
+| `docs/Đề cương - LLM Observability với MongoDB.pdf` (+ `.docx`) | Đề cương chính thức nộp khoa |
+
+Tham khảo: [OTel GenAI](https://opentelemetry.io/docs/specs/semconv/gen-ai/) · [OpenInference](https://github.com/Arize-ai/openinference) · [MongoDB $percentile](https://www.mongodb.com/docs/manual/reference/operator/aggregation/percentile/) · [Change Streams](https://www.mongodb.com/docs/manual/changeStreams/) · [OpenCode](https://opencode.ai/)
+
+---
+
+## 📄 Giấy phép & đóng góp
+
+- **License:** MIT — dùng tự do cho học tập/nghiên cứu, ghi nguồn TraceLeaf.
+- **Đóng góp:** mở issue / PR theo nhánh `feat/*`; mọi số liệu mới phải kèm script tái tạo trong `results/`.
+
+---
+
+<p align="center">
+  🍃 <b>TraceLeaf</b> — <i>thấy điều APM không thấy, tính đúng đồng tiền LLM đốt.</i><br/>
+  <sub>Reset → Init → Seed → Simulate → Demo · deterministic với seed 42 🌱</sub>
+</p>
+
