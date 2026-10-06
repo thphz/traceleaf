@@ -1,3 +1,7 @@
+<p align="center">
+  <img src="assets/traceleft-logo-new.jpg" alt="TraceLeaf Logo" width="480">
+</p>
+
 # 🍃 TraceLeaf
 
 > **LLM Observability & Cost-Aware Tracing trên MongoDB**
