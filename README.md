@@ -162,7 +162,7 @@ traceleaf/
 │   └── 02_indexes.js            # compound + partial + TTL (P5)
 ├── src/
 │   ├── config.py                # đọc .env, hằng số ngưỡng (ĐÃ CÓ)
-│   ├── simulator.py             # sinh trace/span + 3 ca đặc biệt (P2)
+│   ├── simulator.py             # sinh trace/span + 4 ca đặc biệt (P2)
 │   ├── opencode_collector.py    # thu session thật từ OpenCode server (P2b)
 │   ├── cost_engine.py           # công thức 4.1-4.4 (P3)
 │   ├── budget_alert.py          # 3 tầng cảnh báo + circuit breaker (P4a)
