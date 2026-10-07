@@ -7,3 +7,4 @@ results/*.json
 .pytest_cache/
 .zcode/
 .zcodeignore
+docs/worker-report/
