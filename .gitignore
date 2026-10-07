@@ -5,4 +5,5 @@ results/*.json
 !results/*.sample.json
 *.pyc
 .pytest_cache/
+.zcode/
 .zcodeignore
