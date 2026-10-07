@@ -371,7 +371,7 @@ Quy ước Git: nhánh `feat/<phase>-<module>` → `main` (luôn chạy được
 |---|---|
 | `docs/LLM Observability Với MongoDB.md` | Nghiên cứu nền: OTel vs OpenInference, 4 chiều viễn thám, lược đồ, bảng giá động |
 | `docs/Kế hoạch chi tiết - LLM Observability với MongoDB.md` | Mục tiêu, bố cục 7 chương, lộ trình 4 tuần, đặc tả module, DoD |
-| `docs/Kế hoạch triển khai code - LLM Observability với MongoDB.md` | Implementation plan: cấu trúc repo, 6 phase, hợp đồng dữ liệu, test |
+| `docs/ke-hoach-trien-khai-code.md` | Implementation plan: cấu trúc repo, 6 phase, hợp đồng dữ liệu, test |
 | `docs/Đề cương - LLM Observability với MongoDB.pdf` (+ `.docx`) | Đề cương chính thức nộp khoa |
 
 Tham khảo: [OTel GenAI](https://opentelemetry.io/docs/specs/semconv/gen-ai/) · [OpenInference](https://github.com/Arize-ai/openinference) · [MongoDB $percentile](https://www.mongodb.com/docs/manual/reference/operator/aggregation/percentile/) · [Change Streams](https://www.mongodb.com/docs/manual/changeStreams/) · [OpenCode](https://opencode.ai/)
