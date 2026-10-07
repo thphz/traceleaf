@@ -52,7 +52,7 @@
   - *Chiều 2 — Kinh tế & độ trễ:* 5 loại token (`input_tokens`, `cache_read_tokens`, `cache_write_tokens`, `output_tokens`, `reasoning_tokens`); `ttft_ms`, `total_ms`, `duration_ms`, phân vị P50/P95/P99.
   - *Chiều 3 — Công cụ:* `tool_call_id`, `gen_ai.tool.name`, tham số JSON, kết quả, `error.type`.
   - *Chiều 4 — Đánh giá:* `hallucination_flag`, điểm faithfulness/relevance/context precision (0.0–1.0), `evaluations.status` (pending/completed).
-- [ ] **B1.3 — Dựng môi trường thực nghiệm (11–12/10).** Cài đặt theo mục 5.1: MongoDB Community 7.0+ (bắt buộc ≥ 7.0 để có `$percentile`), mongosh, Python 3.12 + pymongo; khởi tạo仓库 repo theo cấu trúc mục 5.2; kiểm tra kết nối.
+- [ ] **B1.3 — Dựng môi trường thực nghiệm (11–12/10).** Cài đặt theo mục 5.1: MongoDB Community 7.0+ (bắt buộc ≥ 7.0 để có `$percentile`), mongosh, Python 3.12 + pymongo; khởi tạo repo theo cấu trúc mục 5.2; kiểm tra kết nối.
 - [ ] **B1.4 — Viết bản thảo chương 1–3 (12–14/10).** Dựa trực tiếp vào file nghiên cứu; bảng 1–2 dựng lại đúng định dạng template.
 
 **Sản phẩm cuối tuần 1:** Báo cáo tổng quan lý thuyết + danh mục trường dữ liệu chuẩn (theo Bảng 5 đề cương); bản thảo chương 1–3; repo + MongoDB chạy được.
@@ -87,7 +87,7 @@
 **Khối công việc:**
 
 - [ ] **B3.1 — Cơ chế cảnh báo ngân sách 3 tầng (22–24/10).** Cài đặt theo đặc tả §4.3: (1) `$inc` nguyên tử `current_spend_usd` sau mỗi span hoàn tất tính chi phí; (2) kiểm tra ngưỡng 50% / 80% / 100% ngân sách → ghi sự kiện cảnh báo (mock webhook/Slack: in log hoặc ghi collection `alerts`); (3) burn-rate anomaly + circuit breaker — đếm span/trace, nếu vượt ngưỡng (ví dụ > 50 span/trace hoặc tốc độ chi tiêu > X USD/phút) thì chặn simulated provider.
-- [ ] **B3.2 — Pipeline đánh giá bất đồng bộ (24–26/10).** Cài đặt theo đặc tả §4.4: span ghi với `evaluations.status = "pending"`; worker tiêu thụ sự kiện (dùng **MongoDB Change Streams** thay Kafka trong phạm vi đồ án — xem §4.4); NLI kiểm tra "100% lưu lượng" (dùng mô hình chấm điểm mô phỏng hoặc cross-encoder nhẹ chạy CPU); LLM-judge lấy mẫu 5–10%; khi phát hiện ảo giác → `$set` cờ trên span **và** `has_hallucination: true` trên trace cha. NLI/judge chấm trên **nội dung thật** (text phản hồi của mô hình trong session OpenCode do collector B2.4b thu về).
+- [ ] **B3.2 — Pipeline đánh giá bất đồng bộ (24–26/10).** Cài đặt theo đặc tả §4.4: span ghi với `evaluations.status = "pending"`; worker tiêu thụ sự kiện (dùng **MongoDB Change Streams** thay Kafka trong phạm vi đồ án — xem §4.4); NLI kiểm tra "100% lưu lượng" (dùng mô hình chấm điểm mô phỏng hoặc cross-encoder nhẹ chạy CPU); LLM-judge lấy mẫu 10%; khi phát hiện ảo giác → `$set` cờ trên span **và** `has_hallucination: true` trên trace cha. NLI/judge chấm trên **nội dung thật** (text phản hồi của mô hình trong session OpenCode do collector B2.4b thu về).
 - [ ] **B3.3 — Sơ đồ kiến trúc tổng quan (26–27/10).** Vẽ/dùng ảnh kiến trúc 4 làn: AI app → OTel/OpenInference collector → MongoDB (+hàng đợi) → worker đánh giá/cảnh báo chi phí → dashboard + S3 lifecycle. Chèn vào báo cáo (nếu chèn hình phải bổ sung lại trang DANH MỤC HÌNH).
 - [ ] **B3.4 — Viết bản thảo chương 5 (27–28/10).** Gồm bảng so sánh NLI vs LLM-as-a-Judge (Bảng 4), mô tả pipeline sự kiện và 3 tầng cảnh báo.
 
@@ -106,7 +106,7 @@
 - [ ] **B4.1 — Chiến lược đánh chỉ mục (29–30/10).** Tạo và giải thích: compound `{workspace_id: 1, start_time: -1}` (traces), `{trace_id: 1, start_time: 1}` (spans); 2 partial index (ảo giác + lỗi, xem §4.5); TTL index partial cho môi trường staging (14 ngày). Chạy `explain("executionStats")` trước/sau chỉ mục để đưa số liệu so sánh vào báo cáo.
 - [ ] **B4.2 — Aggregation pipeline phân tích (30–31/10).** Chạy pipeline `$percentile` (§4.5): nhóm theo `model_config.response_model`, tính total_calls, total_cost_usd, token tích lũy, latency P50/P95/P99 và TTFT P50/P95/P99. Xuất kết quả làm bảng minh họa trong chương 6.
 - [ ] **B4.3 — Vòng đời dữ liệu (31/10).** Demo TTL index; phần lưu trữ phân tầng (Atlas Online Archive → S3 Parquet, Data Federation) trình bày lý thuyết kèm chính sách 30/90 ngày — không cần Atlas thật.
-- [ ] **B4.4 — Hoàn thiện báo cáo (31/10 – 03/11).** Viết chương 6, chương 7 (cập nhật tiến độ thực tế + kết quả demo); rà soát toàn bộ: công thức 4.1–4.4 đánh số đúng, danh mục bảng, tài liệu tham khảo, định dạng theo template HUFI, xuất PDF kiểm tra phân trang.
+- [ ] **B4.4 — Hoàn thiện báo cáo (31/10 – 03/11).** Viết chương 6, chương 7 (cập nhật tiến độ thực tế + kết quả demo); rà soát toàn bộ: công thức 4.1–4.4 đánh số đúng, danh mục bảng, tài liệu tham khảo, định dạng theo template HUIT, xuất PDF kiểm tra phân trang.
 - [ ] **B4.5 — Slide thuyết trình (02–03/11).** 12–15 slide: bối cảnh → kiến trúc → lược đồ → công thức chi phí → pipeline ảo giác + cảnh báo → kết quả aggregation → demo.
 - [ ] **B4.6 — Tổng duyệt (04/11).** Chạy kịch bản demo end-to-end (mục 6) nguyên vẹn; checklist DoD mục 8; đóng gói sản phẩm nộp.
 
@@ -128,6 +128,7 @@ Database: `traceleaf`. Tất cả dùng **Regular Document Collections**.
 | `spans` | Từng mắt xích thực thi (LLM/tool/retriever/agent) | `trace_id`, `parent_span_id`, `name`, `span_kind`, `operation_name`, `provider`, `latency_metrics{ttft_ms, total_ms}`, `model_config{...}`, `usage{5 loại token}`, `cost_usd`, `io.input.messages[]`, `io.output{content, tool_calls, finish_reasons}`, `evaluations{hallucination{flag, score, model, evaluator_type}, status}`, `status.code`, `tags[]` |
 | `model_pricing` | Bảng giá động theo thời gian | `provider`, `model_pattern` (regex), `effective_from`, `effective_to`, `unit: "USD_PER_1M_TOKENS"`, `rates{uncached_input, cache_read_input, cache_write_input, standard_output, reasoning_output}` |
 | `budgets` | Ngân sách theo workspace/dự án/chu kỳ | `workspace_id`, `budget_limit_usd`, `current_spend_usd`, `cycle_start/end`, `alert_thresholds: [0.5, 0.8, 1.0]`, `triggered: []`, `circuit_breaker_open: false` |
+| `alerts` | Lịch sử cảnh báo — **sinh runtime** bởi `budget_alert`, không có validator, không thuộc 4 collections tạo ở P1 | `workspace_id`, `level: WARN_50 / WARN_80 / HARD_100 / CIRCUIT_BREAKER`, `ratio`, `message`, `at` |
 
 Tài liệu JSON mẫu đầy đủ cho `traces`, `spans`, `model_pricing`: xem §"Lược đồ Lưu trữ Tối ưu" và §"Bảng giá Động" trong file nghiên cứu. Giới hạn 16MB BSON là lý do tách traces/spans (một phiên agent dài có hàng trăm span).
 
@@ -186,7 +187,7 @@ Kiến trúc **hướng sự kiện** (tránh chặn luồng chính — người
 2. **Hàng đợi:** trong phạm vi đồ án dùng **MongoDB Change Streams** (`watch` trên `spans`, lọc operationType `insert`) thay Kafka/RabbitMQ — nhẹ, không cần hạ tầng thêm; báo cáo vẫn mô tả Kafka/RabbitMQ cho kiến trúc sản xuất và nêu change streams là phương án đơn giản hóa.
 3. Worker tiêu thụ:
    - **NLI path (100% lưu lượng):** chấm faithfulness mô phỏng (hoặc cross-encoder nhẹ trên CPU) — độ trễ thấp 50–150ms.
-   - **Judge path (lấy mẫu 5–10%):** sinh prompt Chain-of-Thought, gọi API LLM (hoặc mock trả điểm + lập luận) — chỉ áp dụng cho trace ngẫu nhiên/trace lỗi.
+   - **Judge path (lấy mẫu 10%, biến `JUDGE_SAMPLE_RATE`):** sinh prompt Chain-of-Thought, gọi API LLM (hoặc mock trả điểm + lập luận) — chỉ áp dụng cho trace ngẫu nhiên/trace lỗi.
 4. Ghi kết quả về MongoDB đúng như câu lệnh mẫu trong file nghiên cứu:
 
 ```javascript
@@ -218,7 +219,7 @@ db.spans.createIndex(                                                // TTL 14 n
 
 **Aggregation phân tích (chạy nguyên pipeline trong §"Tổng hợp Số liệu Báo cáo" của file nghiên cứu):** `$match` span LLM theo ngày → `$group` theo `model_config.response_model` → `$percentile` (method approximate, t-digest) cho `duration_ms` và `ttft_ms` tại P50/P95/P99 → `$project` tách mảng phân vị → `$sort` theo `total_cost_usd` giảm dần.
 
-**Đo kết quả cho báo cáo:** chạy `explain("executionStats")` một truy vấn典型的 (lọc trace theo workspace + thời gian; lọc span ảo giác) trước và sau khi tạo chỉ mục; ghi lại `totalDocsExamined`, `executionTimeMillis` làm bằng chứng hiệu quả.
+**Đo kết quả cho báo cáo:** chạy `explain("executionStats")` một truy vấn tiêu biểu (lọc trace theo workspace + thời gian; lọc span ảo giác) trước và sau khi tạo chỉ mục; ghi lại `totalDocsExamined`, `executionTimeMillis` làm bằng chứng hiệu quả.
 
 ---
 
@@ -240,19 +241,31 @@ db.spans.createIndex(                                                // TTL 14 n
 ```
 traceleaf/
 ├── README.md                    # hướng dẫn chạy demo toàn bộ
+├── .env.example                 # MONGO_URI, DB_NAME, RANDOM_SEED, ...
+├── .gitignore
+├── AGENTS.md                    # quy tắc làm việc AI agent
+├── LICENSE                      # MIT
+├── assets/                      # logo TraceLeaf
+├── docs/                        # nghiên cứu, kế hoạch, đề cương
 ├── mongo/
+│   ├── 00_reset.js              # drop database
 │   ├── 01_collections.js        # createCollection + $jsonSchema
 │   ├── 02_indexes.js            # compound + partial + TTL
 │   └── 03_seed.js               # model_pricing + dữ liệu mẫu banking agent
 ├── src/
+│   ├── config.py                # đọc .env, hằng số ngưỡng
 │   ├── simulator.py             # sinh trace/span mô phỏng (gồm ca lỗi: loop, ảo giác)
-│   ├── opencode_collector.py   # thu session thật từ OpenCode server → trace/span
+│   ├── opencode_collector.py    # thu session thật từ OpenCode server → trace/span
 │   ├── cost_engine.py           # công thức 4.1–4.4 + cập nhật trace
 │   ├── budget_alert.py          # 3 tầng cảnh báo + circuit breaker
 │   └── eval_worker.py           # worker NLI/judge bất đồng bộ (change streams)
 ├── pipelines/
 │   ├── model_report.js          # aggregation $percentile theo mô hình
 │   └── trace_tree.js            # tái lập cây trace
+├── tests/
+│   ├── test_cost_engine.py      # 4 case công thức (C1 = 0.00753)
+│   └── test_budget_alert.py     # ngưỡng 50/80/100 không lặp
+├── run_demo.py                  # orchestrator end-to-end
 └── results/                     # kết quả chạy (bảng, explain) đưa vào báo cáo
 ```
 
@@ -291,7 +304,7 @@ Nguyên tắc làm việc: mỗi tuần mỗi người nộp phần việc trư�
 **Báo cáo (A):**
 - [ ] Đủ 7 chương theo đề cương, công thức 4.1–4.4 là toán thực, có tham chiếu "(công thức 4.x)" trong văn bản.
 - [ ] Mọi bảng số liệu demo trong báo cáo tái tạo được bằng script trong repo (kèm lệnh chạy).
-- [ ] Đúng template HUFI: bìa, danh mục bảng, tài liệu tham khảo, đánh số bảng/hình nhất quán.
+- [ ] Đúng template HUIT: bìa, danh mục bảng, tài liệu tham khảo, đánh số bảng/hình nhất quán.
 
 **Lược đồ (B):**
 - [ ] 4 collections tạo bằng script, có validator; chạy lại từ đầu (drop → init → seed) không lỗi.
@@ -314,7 +327,7 @@ Nguyên tắc làm việc: mỗi tuần mỗi người nộp phần việc trư�
 | Rủi ro | Tác động | Dự phòng |
 | :--- | :--- | :--- |
 | Không có GPU / model NLI thật | Worker chậm hoặc không chạy | Dùng hàm chấm điểm mô phỏng (điểm ngẫu nhiên có trọng số theo ca) hoặc cross-encoder nhỏ trên CPU; trọng tâm đồ án là **kiến trúc pipeline**, không phải độ chính xác model |
-| Kafka/RabbitML cài đặt tốn thời gian | Trễ tuần 3 | Thay bằng MongoDB Change Streams (đã chốt trong đặc tả §4.4) |
+| Kafka/RabbitMQ cài đặt tốn thời gian | Trễ tuần 3 | Thay bằng MongoDB Change Streams (đã chốt trong đặc tả §4.4) |
 | Không có MongoDB Atlas | Không demo Online Archive/S3 | Trình bày lý thuyết chính sách 30/90 ngày + demo TTL index thay thế |
 | API LLM-judge tốn phí/không có key | Judge path không chạy | Mock judge trả điểm + văn bản lập luận; nêu rõ trong báo cáo đây là mô phỏng |
 | Trễ nội dung báo cáo tuần 4 dồn | Chất lượng bản in | Viết bản thảo song song ngay từng tuần (đã bố trí mục 2); tuần 4 chỉ hoàn thiện + chương 6 |

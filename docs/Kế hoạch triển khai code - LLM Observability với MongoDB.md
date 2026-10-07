@@ -45,7 +45,7 @@
 ### 2.2. Python
 
 ```bash
-cd /d/TraceLeaf/traceleaf
+cd /d/TraceLeaf
 python -m venv .venv && source .venv/Scripts/activate
 pip install pymongo python-dotenv
 ```
@@ -77,6 +77,10 @@ traceleaf/
 ├── README.md                    # hướng dẫn cài đặt + chạy demo (Phase 6)
 ├── .env.example                 # MONGO_URI, DB_NAME, RANDOM_SEED, ... (Phase 0)
 ├── .gitignore                   (Phase 0)
+├── AGENTS.md                    # quy tắc làm việc AI agent (ngoài phase)
+├── LICENSE                      # MIT
+├── assets/                      # logo TraceLeaf
+├── docs/                        # nghiên cứu + kế hoạch + đề cương (ngoài phase)
 ├── mongo/
 │   ├── 00_reset.js              # drop database (Phase 1)
 │   ├── 01_collections.js        # createCollection + $jsonSchema (Phase 1)
@@ -116,7 +120,7 @@ P0 môi trường → P1 schema+seed → P2 simulator ──→ P3 cost engine �
 | **P2b** OpenCode collector | W2 (18–19/10) | **Phát** | `opencode_collector.py`: kéo session thật từ server OpenCode (`127.0.0.1:4096`), ánh xạ session → trace, message assistant → span LLM, tool part → span TOOL (mục 5.10) | chạy 1 session thật → số span khớp số message assistant + tool part; span có tag `opencode` |
 | **P3** Cost engine | W2 (18–20/10) | **Phát** | `cost_engine.py` + `test_cost_engine.py` (case 0.00753) | `pytest tests/test_cost_engine.py` pass; `python -m src.cost_engine --trace <id>` cập nhật `total_cost_usd` |
 | **P4a** Budget alerts | W3 (22–24/10) | Vinh | `budget_alert.py` + test ngưỡng 50/80/100 không lặp, circuit breaker | `pytest tests/test_budget_alert.py` pass; log 3 cảnh báo đúng mốc |
-| **P4b** Eval worker | W3 (24–26/10) | **Phát** | `eval_worker.py` (change streams + NLI chấm trên nội dung thật từ OpenCode + judge 5–10%) | chạy worker ở terminal A, simulator ghi span ảo giác ở terminal B → span `completed` + trace cha `has_hallucination: true` sau < 2s |
+| **P4b** Eval worker | W3 (24–26/10) | **Phát** | `eval_worker.py` (change streams + NLI chấm trên nội dung thật từ OpenCode + judge 10%) | chạy worker ở terminal A, simulator ghi span ảo giác ở terminal B → span `completed` + trace cha `has_hallucination: true` sau < 2s |
 | **P5** Index + aggregation | W4 (29–31/10) | Quân | `02_indexes.js`, `model_report.js`, `trace_tree.js`, thu thập `explain()` trước/sau index vào `results/` | `mongosh ... pipelines/model_report.js` in bảng P50/P95/P99; `results/explain_before_after.json` có `totalDocsExamined` giảm rõ |
 | **P6** Orchestrator + tài liệu | W4 (31/10–04/11) | **Phát** | `run_demo.py` điều phối toàn bộ + `README.md` + chạy tổng duyệt | `python run_demo.py` chạy trọn kịch bản mục 5.9 không lỗi |
 
@@ -200,7 +204,7 @@ db.model_pricing.insertMany([
 ```
 
 - **Budget:** `{ workspace_id: "ws_banking", budget_limit_usd: 5.0, current_spend_usd: 0, triggered: [], circuit_breaker_open: false }`
-- **1 trace tĩnh + 2 spans** theo JSON mẫu chương 4 file nghiên cứu (banking agent, portfolio 889) — dùng làm fixture cho test.
+- **1 trace tĩnh + 2 spans** theo JSON mẫu chương 4 file nghiên cứu (banking agent, portfolio 889), trừ `workspace_id` dùng `"ws_banking"` để khớp budget seed ở dòng trên (JSON mẫu trong file nghiên cứu giữ nguyên `"ws_enterprise_banking"` vì là nguồn lý thuyết) — dùng làm fixture cho test.
 
 ### 5.4. `simulator.py` — sinh dữ liệu (Vinh)
 
@@ -403,7 +407,7 @@ Ràng buộc bắt buộc tại các "mối nối":
 
 ## 9. Checklist tiến độ code (đối chiếu Bảng 5 đề cương)
 
-- [ ] **P0** — repo + MongoDB replica set + config (W1)
+- [x] **P0** — repo + MongoDB replica set + config (W1)
 - [ ] **P1** — 4 collections + validator + seed giá/budget/trace tĩnh (W2)
 - [ ] **P2** — simulator 200 traces + 3 ca đặc biệt (W2)
 - [ ] **P2b** — collector OpenCode ingest 1 session thật (W2)

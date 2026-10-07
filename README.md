@@ -110,7 +110,9 @@ Database **`traceleaf`** — toàn bộ dùng **Regular Document Collections**.
 | `spans` | Từng mắt xích (LLM/TOOL/AGENT) | `trace_id`, `parent_span_id`, `span_kind`, `usage{5 loại token}`, `cost_usd`, `evaluations{hallucination, status}` |
 | `model_pricing` | Bảng giá động theo thời gian | `provider`, `model_pattern` (regex), `effective_from/to`, `rates{...}` |
 | `budgets` | Ngân sách theo workspace | `budget_limit_usd`, `current_spend_usd`, `triggered[]`, `circuit_breaker_open` |
-| `alerts` | Lịch sử cảnh báo | `level: WARN_50 / WARN_80 / HARD_100 / CIRCUIT_BREAKER` |
+| `alerts` | Lịch sử cảnh báo (sinh runtime) | `level: WARN_50 / WARN_80 / HARD_100 / CIRCUIT_BREAKER` |
+
+> `alerts` **không có validator và không thuộc 4 collections tạo ở P1** — collection này sinh runtime bởi `budget_alert` (chủ đích thiết kế, xem §6 AGENTS.md).
 
 ---
 
@@ -148,6 +150,10 @@ Làm tròn **5 chữ số thập phân**, dung sai đối chiếu trace `1e-6`.
 traceleaf/
 ├── README.md                    # <-- bạn đang đọc
 ├── .env.example                 # MONGO_URI, DB_NAME, RANDOM_SEED, ...
+├── .gitignore
+├── AGENTS.md                    # quy tắc làm việc cho AI agent
+├── LICENSE                      # MIT
+├── assets/                      # logo TraceLeaf
 ├── run_demo.py                  # orchestrator end-to-end (P6)
 ├── mongo/
 │   ├── 00_reset.js              # drop database (P1)
@@ -212,7 +218,7 @@ mongosh --quiet --eval "db.hello().isWritablePrimary"  # phải trả true
 ### 2. Python + repo
 
 ```bash
-cd /d/TraceLeaf/traceleaf
+cd /d/TraceLeaf
 python -m venv .venv && source .venv/Scripts/activate
 pip install pymongo python-dotenv pytest
 
@@ -251,12 +257,12 @@ python run_demo.py --step 3   # chạy riêng bước 3 để debug
 | 9 | Tổng kết | Checklist PASS/FAIL |
 | 10 (live) | Collector OpenCode | Cây trace thật + đối chiếu cost |
 
-**Ba ca đặc biệt** (lọc qua `tags`):
+**Bốn ca đặc biệt** (lọc qua `tags`):
 
 | Ca | tags | Mô tả | Kích hoạt gì |
 |---|---|---|---|
 | Thường | `normal` / `cached` | cache hit/miss trộn lẫn | Công thức 4.2 |
-| Lặp vô hạn | `agent_loop` | 60 span LLM liên tiếp ~120s | Circuit breaker |
+| Lặp vô hạn | `agent_loop` | 60 span (50 OK + 10 `CIRCUIT_OPEN`) liên tiếp ~120s | Circuit breaker ngắt từ span #51 |
 | Ảo giác | `hallucination` | 5 span mâu thuẫn ngữ cảnh | Worker gắn cờ |
 | Biên giá | `pricing_boundary` | 2 span giống hệt trước/sau `2026-10-01` | Giá động Q2 > Q3 |
 
@@ -277,6 +283,8 @@ python run_demo.py
 | E2E | `run_demo.py` toàn bộ | PASS 3 lần liên tiếp |
 
 **Invariant tự động:** SUM cost span = `total_cost_usd` (+-1e-6) · alerts = 3 + breaker · span `pending <= 5s -> completed` · có span `CIRCUIT_OPEN` khi chạy ca loop.
+
+> Ngưỡng eval worker: nghiệm thu tay (P4b) **< 2s** kể từ khi span `pending` xuất hiện đến khi `completed`; bất biến tự động của `run_demo` (bước 9) nới **≤ 5s** để chịu jitter.
 
 ---
 
@@ -339,7 +347,7 @@ P0 moi truong -> P1 schema+seed -> P2 simulator --> P3 cost engine --+
 | P2b Collector | W2 18-19/10 | Phát | span khớp message + tool part |
 | P3 Cost engine | W2 18-20/10 | Phát | `pytest` pass, case 0.00753 |
 | P4a Budget | W3 22-24/10 | Vinh | log đúng 3 mốc, không lặp |
-| P4b Eval worker | W3 | Phát | pending → completed trong 5s |
+| P4b Eval worker | W3 | Phát | pending → completed trong < 2s |
 | P5 Index + pipeline | W4 | Quân | bảng P50/P95/P99 + explain |
 | P6 Demo + duyệt | W4 04/11 | Phát | PASS 3 lần liên tiếp |
 
