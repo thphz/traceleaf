@@ -46,14 +46,14 @@
 
 **Khối công việc:**
 
-- [ ] **B1.1 — Nghiên cứu đặc tả (08–10/10).** Đọc kỹ: OpenTelemetry GenAI Semantic Conventions (`gen_ai.operation.name`, `gen_ai.usage.*`, `gen_ai.request/response.model`, `gen_ai.tool.*`), OpenInference (`openinference.span.kind`: LLM, AGENT, TOOL, CHAIN, RETRIEVER, EMBEDDING), tài liệu MongoDB về Document vs Time Series Collections. Ghi chú so sánh cho Bảng 1 đề cương.
-- [ ] **B1.2 — Danh mục trường dữ liệu chuẩn (data dictionary) (10–12/10).** Lập bảng toàn bộ trường cần thu thập, chia theo 4 chiều:
+- [ ] **B1.1 — Nghiên cứu đặc tả (08–10/10, Quân).** Đọc kỹ: OpenTelemetry GenAI Semantic Conventions (`gen_ai.operation.name`, `gen_ai.usage.*`, `gen_ai.request/response.model`, `gen_ai.tool.*`), OpenInference (`openinference.span.kind`: LLM, AGENT, TOOL, CHAIN, RETRIEVER, EMBEDDING), tài liệu MongoDB về Document vs Time Series Collections. Ghi chú so sánh cho Bảng 1 đề cương.
+- [ ] **B1.2 — Danh mục trường dữ liệu chuẩn (data dictionary) (10–12/10, Quân).** Lập bảng toàn bộ trường cần thu thập, chia theo 4 chiều:
   - *Chiều 1 — Ngữ nghĩa:* `messages[]` (system/user/assistant/tool), `model_config` (request_model, response_model, temperature, top_p, top_k, seed…), yêu cầu sanitization PII/PHI.
   - *Chiều 2 — Kinh tế & độ trễ:* 5 loại token (`input_tokens`, `cache_read_tokens`, `cache_write_tokens`, `output_tokens`, `reasoning_tokens`); `ttft_ms`, `total_ms`, `duration_ms`, phân vị P50/P95/P99.
   - *Chiều 3 — Công cụ:* `tool_call_id`, `gen_ai.tool.name`, tham số JSON, kết quả, `error.type`.
   - *Chiều 4 — Đánh giá:* `hallucination_flag`, điểm faithfulness/relevance/context precision (0.0–1.0), `evaluations.status` (pending/completed).
-- [ ] **B1.3 — Dựng môi trường thực nghiệm (11–12/10).** Cài đặt theo mục 5.1: MongoDB Community 7.0+ (bắt buộc ≥ 7.0 để có `$percentile`), mongosh, Python 3.12 + pymongo; khởi tạo repo theo cấu trúc mục 5.2; kiểm tra kết nối.
-- [ ] **B1.4 — Viết bản thảo chương 1–3 (12–14/10).** Dựa trực tiếp vào file nghiên cứu; bảng 1–2 dựng lại đúng định dạng template.
+- [x] **B1.3 — Dựng môi trường thực nghiệm (11–12/10, Phát — trùng P0, đã hoàn thành).** Cài đặt theo mục 5.1: MongoDB Community 7.0+ (bắt buộc ≥ 7.0 để có `$percentile`), mongosh, Python 3.12 + pymongo; khởi tạo repo theo cấu trúc mục 5.2; kiểm tra kết nối.
+- [ ] **B1.4 — Viết bản thảo chương 1–3 (12–14/10).** Dựa trực tiếp vào file nghiên cứu; bảng 1–2 dựng lại đúng định dạng template. Phân công: chương 1 — Quân · chương 2 — Vinh hỗ trợ · chương 3 — Phát.
 
 **Sản phẩm cuối tuần 1:** Báo cáo tổng quan lý thuyết + danh mục trường dữ liệu chuẩn (theo Bảng 5 đề cương); bản thảo chương 1–3; repo + MongoDB chạy được.
 
@@ -106,9 +106,9 @@
 - [ ] **B4.1 — Chiến lược đánh chỉ mục (29–30/10).** Tạo và giải thích: compound `{workspace_id: 1, start_time: -1}` (traces), `{trace_id: 1, start_time: 1}` (spans); 2 partial index (ảo giác + lỗi, xem §4.5); TTL index partial cho môi trường staging (14 ngày). Chạy `explain("executionStats")` trước/sau chỉ mục để đưa số liệu so sánh vào báo cáo.
 - [ ] **B4.2 — Aggregation pipeline phân tích (30–31/10).** Chạy pipeline `$percentile` (§4.5): nhóm theo `model_config.response_model`, tính total_calls, total_cost_usd, token tích lũy, latency P50/P95/P99 và TTFT P50/P95/P99. Xuất kết quả làm bảng minh họa trong chương 6.
 - [ ] **B4.3 — Vòng đời dữ liệu (31/10).** Demo TTL index; phần lưu trữ phân tầng (Atlas Online Archive → S3 Parquet, Data Federation) trình bày lý thuyết kèm chính sách 30/90 ngày — không cần Atlas thật.
-- [ ] **B4.4 — Hoàn thiện báo cáo (31/10 – 03/11).** Viết chương 6, chương 7 (cập nhật tiến độ thực tế + kết quả demo); rà soát toàn bộ: công thức 4.1–4.4 đánh số đúng, danh mục bảng, tài liệu tham khảo, định dạng theo template HUIT, xuất PDF kiểm tra phân trang.
+- [ ] **B4.4 — Hoàn thiện báo cáo (31/10 – 03/11).** Hoàn thiện bản thảo chương 6, chương 7 của Quân (cập nhật tiến độ thực tế + kết quả demo); rà soát toàn bộ: công thức 4.1–4.4 đánh số đúng, danh mục bảng, tài liệu tham khảo, định dạng theo template HUIT, xuất PDF kiểm tra phân trang.
 - [ ] **B4.5 — Slide thuyết trình (02–03/11).** 12–15 slide: bối cảnh → kiến trúc → lược đồ → công thức chi phí → pipeline ảo giác + cảnh báo → kết quả aggregation → demo.
-- [ ] **B4.6 — Tổng duyệt (04/11).** Chạy kịch bản demo end-to-end (mục 6) nguyên vẹn; checklist DoD mục 8; đóng gói sản phẩm nộp.
+- [ ] **B4.6 — Tổng duyệt (04/11).** Chạy kịch bản demo end-to-end (mục 6) nguyên vẹn; checklist DoD mục 8 + đóng gói sản phẩm nộp (Quân).
 
 **Sản phẩm cuối tuần 4:** Báo cáo đề tài + slide thuyết trình (theo Bảng 5 đề cương).
 
@@ -285,17 +285,17 @@ traceleaf/
 
 ---
 
-## 7. Phân công (Phát đảm nhận các task quan trọng)
+## 7. Phân công
 
-> **Lưu ý phân công:** Nguyễn Thành Phát nắm các phần việc quan trọng nhất của đề tài — lược đồ dữ liệu, module tính chi phí, pipeline đánh giá ảo giác và tổng hợp báo cáo; hai thành viên còn lại đảm nhận các phần hỗ trợ.
+> **Lưu ý phân công:** Mỗi thành viên phụ trách một mảng rõ ràng — Phát: lược đồ dữ liệu, module tính chi phí, pipeline đánh giá ảo giác và tổng hợp báo cáo; Vinh: mô phỏng dữ liệu, cảnh báo ngân sách và sơ đồ kiến trúc; Quân: nghiên cứu nền (đặc tả OTel/OpenInference, data dictionary), tối ưu hiệu năng và toàn bộ minh chứng — bản thảo chương 1, chương 7, quản lý `results/`, slide và checklist nghiệm thu.
 
 | Thành viên | Vai trò chính | Phụ trách |
 | :--- | :--- | :--- |
-| **Nguyễn Thành Phát** | **Lõi kỹ thuật + tổng hợp** (task quan trọng) | Lược đồ + validator + seed (B2.2), cost_engine (B2.3), **collector OpenCode — nguồn dữ liệu thật (B2.4b)**, **eval_worker — pipeline đánh giá ảo giác (B3.2)**, bản thảo chương 3, 4 và chương 5 (mục 5.1–5.3), tổng hợp định dạng + biên tập toàn bộ báo cáo (B4.4) |
+| **Nguyễn Thành Phát** | **Lõi kỹ thuật + tổng hợp** | Lược đồ + validator + seed (B2.2), cost_engine (B2.3), **collector OpenCode — nguồn dữ liệu thật (B2.4b)**, **eval_worker — pipeline đánh giá ảo giác (B3.2)**, bản thảo chương 3, 4 và chương 5 (mục 5.1–5.3), tổng hợp định dạng + biên tập toàn bộ báo cáo (B4.4) |
 | Trương Hoàng Phước Vinh | Mô phỏng dữ liệu & cảnh báo | Simulator + chạy thử ghi span (B2.4), budget_alert 3 tầng (B3.1), sơ đồ kiến trúc (B3.3), mục 5.4 chương 5, hỗ trợ bản thảo chương 2 |
-| Nguyễn Văn Quân | Hiệu năng & minh chứng | Index + aggregation + explain (B4.1–B4.3), chương 6, slide thuyết trình (B4.5), chèn kết quả chạy vào báo cáo, hỗ trợ bản thảo chương 1 |
+| Nguyễn Văn Quân | Nghiên cứu nền, hiệu năng & minh chứng | Nghiên cứu đặc tả OTel GenAI vs OpenInference + **data dictionary 4 chiều (B1.1–B1.2)**, **bản thảo chương 1**, index + aggregation + explain (B4.1–B4.3), chương 6, **bản thảo chương 7** (tiến độ thực tế + kết quả demo), slide thuyết trình (B4.5), chèn kết quả chạy vào báo cáo + **quản lý `results/`** (bảo đảm mọi số liệu tái tạo được bằng script), **checklist DoD + đóng gói nộp** (B4.6) |
 
-Nguyên tắc làm việc: mỗi tuần mỗi người nộp phần việc trước **thứ Tư** để họp nhóm chốt tuần; người phụ trách phần nào chịu bản thảo phần đó, cả nhóm cùng rà soát cuối tuần 4.
+Nguyên tắc làm việc: mỗi tuần mỗi người nộp phần việc trước **thứ Tư** để họp nhóm chốt tuần; người phụ trách phần nào chịu bản thảo phần đó, cả nhóm cùng rà soát cuối tuần 4. Người hiểu phụ (cặp review, đối chiếu rủi ro §9): Quân cho P1 schema/seed — P5 của Quân đọc đúng các collections này; ngược lại Phát backup P5. Quân soạn nháp script P5 (`02_indexes.js`, `pipelines/`) trong tuần 3 để tuần 4 chỉ chạy và thu `explain()`.
 
 ---
 

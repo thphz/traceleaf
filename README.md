@@ -359,7 +359,7 @@ P0 moi truong -> P1 schema+seed -> P2 simulator --> P3 cost engine --+
 |---|---|---|
 | **Nguyễn Thành Phát** | Lõi kỹ thuật + tổng hợp | Lược đồ + cost engine + collector + worker + chương 3-5 |
 | **Trương Hoàng Phước Vinh** | Mô phỏng & cảnh báo | Simulator + budget 3 tầng + breaker + sơ đồ kiến trúc |
-| **Nguyễn Văn Quân** | Hiệu năng & minh chứng | Index + `$percentile` + explain + chương 6 + slide |
+| **Nguyễn Văn Quân** | Nghiên cứu nền, hiệu năng & minh chứng | Đặc tả + data dictionary + chương 1 · Index + `$percentile` + explain + chương 6 · chương 7 + `results/` + slide + checklist nộp |
 
 Quy ước Git: nhánh `feat/<phase>-<module>` → `main` (luôn chạy được) · commit conventional · tag `w1…w4` mỗi tuần.
 

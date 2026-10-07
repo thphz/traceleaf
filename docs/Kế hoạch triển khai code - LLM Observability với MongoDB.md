@@ -7,7 +7,7 @@
 | **Mục đích file** | Kế hoạch **code/triển khai** phần mềm minh họa (sản phẩm B + C của đồ án). Kế hoạch tổng thể (báo cáo, tiến độ, phân công) xem `Kế hoạch chi tiết - LLM Observability với MongoDB.md` |
 | **Sản phẩm code** | Repo `traceleaf/`: scripts MongoDB + 5 module Python (gồm **collector thu telemetry thật từ agent OpenCode**) + 2 aggregation pipeline + orchestrator demo end-to-end |
 | **Stack** | MongoDB Community **≥ 7.0** (chạy **single-node replica set**), mongosh, Python 3.12 + `pymongo`, Git |
-| **Phân công** | **Phát:** P0 môi trường, P1 lược đồ, P2b collector OpenCode, P3 cost engine, P4b eval worker, P6 orchestrator. **Vinh:** P2 simulator, P4a cảnh báo ngân sách. **Quân:** P5 tối ưu + thu minh chứng |
+| **Phân công** | **Phát:** P0 môi trường, P1 lược đồ, P2b collector OpenCode, P3 cost engine, P4b eval worker, P6 orchestrator. **Vinh:** P2 simulator, P4a cảnh báo ngân sách. **Quân:** P5 tối ưu + thu minh chứng, review P1 (schema/seed); ngoài code còn chủ trì nghiên cứu nền + minh chứng báo cáo (mục 7 Kế hoạch chi tiết) |
 
 ---
 
@@ -124,7 +124,7 @@ P0 môi trường → P1 schema+seed → P2 simulator ──→ P3 cost engine �
 | **P5** Index + aggregation | W4 (29–31/10) | Quân | `02_indexes.js`, `model_report.js`, `trace_tree.js`, thu thập `explain()` trước/sau index vào `results/` | `mongosh ... pipelines/model_report.js` in bảng P50/P95/P99; `results/explain_before_after.json` có `totalDocsExamined` giảm rõ |
 | **P6** Orchestrator + tài liệu | W4 (31/10–04/11) | **Phát** | `run_demo.py` điều phối toàn bộ + `README.md` + chạy tổng duyệt | `python run_demo.py` chạy trọn kịch bản mục 5.9 không lỗi |
 
-> **Lưu ý phân công:** Phát đảm nhận các phase quan trọng nhất (môi trường & khung repo, lược đồ dữ liệu, collector nguồn thật OpenCode, module tính chi phí, worker đánh giá ảo giác, orchestrator demo); Vinh và Quân đảm nhận các phase hỗ trợ (sinh dữ liệu mô phỏng, cảnh báo ngân sách, tối ưu hiệu năng).
+> **Lưu ý phân công:** Phụ trách theo phase — Phát: môi trường & khung repo (P0), lược đồ (P1), collector OpenCode (P2b), cost engine (P3), eval worker (P4b), orchestrator (P6); Vinh: simulator (P2), cảnh báo ngân sách (P4a); Quân: tối ưu + thu minh chứng (P5), review P1. Ngoài code, Quân còn chủ trì khối nghiên cứu nền và minh chứng báo cáo (mục 7 Kế hoạch chi tiết).
 
 ---
 
