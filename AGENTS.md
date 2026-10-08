@@ -27,7 +27,7 @@ Quy tắc xử lý mâu thuẫn: spec code = Kế hoạch triển khai; spec ti�
 
 ## 3. Môi trường (Windows, Git Bash)
 
-- Repo nằm ở `D:\TraceLeaf` (Git Bash: `/d/TraceLeaf`). **Không có** thư mục con `traceleaf/` — vài chỗ trong docs ghi `cd /d/TraceLeaf/traceleaf` là đã biết sai (xem §11).
+- Repo nằm ở `D:\TraceLeaf` (Git Bash: `/d/TraceLeaf`). **Không có** thư mục con `traceleaf/` — vài chỗ trong docs từng ghi `cd /d/TraceLeaf/traceleaf` là đã biết sai (đã sửa 07/10/2026).
 - Python 3.12, venv có sẵn: `source .venv/Scripts/activate`
 - MongoDB Community ≥ 7.0 chạy **single-node replica set** (`?replicaSet=rs0`) — Change Streams KHÔNG chạy trên standalone. Smoke test: `mongosh --quiet --eval "db.hello().isWritablePrimary"` phải trả `true`.
 - Config tập trung ở `.env` (không commit) + `src/config.py`. **Thêm/sửa biến env phải đồng bộ cùng lúc 4 nơi:** `config.py`, `.env`, `.env.example`, đặc tả §5.1 của Kế hoạch triển khai.
@@ -46,7 +46,7 @@ mongosh "$MONGO_URI" mongo/00_reset.js     # reset DB (thứ tự: 00 → 01 →
 
 - ✅ **P0 hoàn thành** — `src/config.py`, `.env`, `.env.example`, khung thư mục.
 - ⬜ P1–P6 chưa code. `mongo/`, `pipelines/`, `tests/`, `results/` đang **rỗng là đúng kế hoạch** — đừng xóa vì tưởng rác.
-- Docs đã audit 07/10/2026; tồn đọng còn lại liệt kê ở §11.
+- Docs đã audit 07/10/2026; tồn đọng duy nhất còn lại: đề cương docx/pdf mục 7.1 ghi "sáu tuần, 13/10–23/11/2026" — user sửa tay trước khi nộp (xem ghi chú cuối §10 Kế hoạch chi tiết).
 
 ## 5. Nguyên tắc bất di bất dịch (vi phạm một điều là phá demo)
 
@@ -155,19 +155,3 @@ mongosh "$MONGO_URI" mongo/00_reset.js     # reset DB (thứ tự: 00 → 01 →
 - Chỉ stdlib + `pymongo` + `python-dotenv` (+`pytest` cho test). Không thêm numpy/pandas — quy mô demo không cần.
 - NLI mock phải **deterministic theo seed** (cấm `random` thuần), mô phỏng độ trễ 50–150ms; judge sample rate đọc từ `config.py`.
 - Số tiền: `round(x, 5)`; so sánh tổng dùng dung sai `1e-6`, không so `==` với float.
-
----
-
-## 11. Tồn đọng đã biết (sửa khi chạm đúng file — hoặc gộp một PR "docs cleanup")
-
-> Audit lần sau **không được để danh sách này tăng thêm**; xong mục nào tick mục đó.
-
-1. [x] Chuẩn hóa tên trường thành **HUIT** (user chốt 07/10/2026): đổi "HUFI" → "HUIT" ở 4 chỗ — README dòng giới thiệu, Kế hoạch chi tiết §1.2 (template), §B4.4, DoD mục 8.
-2. [x] Tạo `LICENSE` MIT — README đã link `./LICENSE` nhưng file chưa tồn tại. *(xong 07/10/2026)*
-3. [x] Sửa `cd /d/TraceLeaf/traceleaf` → `cd /d/TraceLeaf` (README mục Cài đặt nhanh; Kế hoạch triển khai §2.2). *(xong 07/10/2026)*
-4. [x] Thống nhất ngưỡng worker: Kế hoạch triển khai P4b ghi "< 2s", README ghi "trong 5s" → chốt theo đề xuất: nghiệm thu tay < 2s, bất biến tự động ≤ 5s, ghi rõ cả hai ở README mục Kiểm thử; roadmap README đổi thành "< 2s". *(xong 07/10/2026)*
-5. [x] README mục "**Ba** ca đặc biệt" nhưng bảng liệt kê 4 ca → sửa thành "Bốn ca đặc biệt". *(xong 07/10/2026)*
-6. [x] README bảng Mô hình dữ liệu: chú thích `alerts` sinh runtime, không thuộc 4 collections seed của P1. *(xong 07/10/2026)*
-7. [x] Thống nhất workspace_id fixture: trace tĩnh mẫu (file nghiên cứu + seed) dùng `ws_enterprise_banking` trong khi budget seed là `ws_banking` → đổi trace tĩnh về `ws_banking` (file nghiên cứu là nguồn lý thuyết, giữ nguyên). Đã ghi chú trong đặc tả seed §5.3 Kế hoạch triển khai; mongo/ chưa code nên không có gì phải sửa trong script. *(xong 07/10/2026)*
-8. [x] Sửa typo Kế hoạch chi tiết: "仓库" (mục B1.3) → "repo", "典型的" (mục 4.5) → "tiêu biểu", "Kafka/RabbitML" → "Kafka/RabbitMQ" (mục 9). *(xong 07/10/2026)*
-9. [ ] **(Cần user)** Đề cương docx/pdf mục 7.1 vẫn ghi "sáu tuần, 13/10–23/11/2026" — sửa tay trước khi nộp; agent không tự sửa file docx/pdf.
