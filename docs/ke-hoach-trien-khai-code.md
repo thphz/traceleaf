@@ -221,7 +221,7 @@ Quy tắc sinh:
 - Cây span mỗi trace: `AGENT → (LLM chat, RETRIEVER, TOOL)` lặp 2–6 bước; `start_time` tăng dần trong ngày 06/10/2026 (rơi vào kỳ giá Q3).
 - `usage` ngẫu nhiên nhưng **đảm bảo** `cache_read ≤ input_tokens`; ~60% span "normal" có cache_read = 0, span "cached" có cache_read ≈ 70% input.
 - **4 ca đặc biệt** (đặt tên trong `tags` để lọc khi demo):
-  - `agent_loop`: đúng **60 span** LLM liên tiếp trong ~120s (goal-drift) → kích hoạt circuit breaker ở P4a.
+  - `agent_loop`: đúng **60 span** (1 AGENT gốc + 59 LLM) liên tiếp trong ~120s (goal-drift) → kích hoạt circuit breaker ở P4a.
   - `hallucination`: 5 span có `io.output.content` mâu thuẫn ngữ cảnh (đánh dấu sẵn `expected_hallucination: true` trong nội dung để NLI mock nhận diện) → worker P4b gắn cờ.
   - `pricing_boundary`: 2 span giống hệt nhau đặt trước/sau `2026-10-01` → chứng minh giá động (Q2 đắt hơn Q3).
 - Trước khi ghi span mới: **hỏi circuit breaker** (kiểm tra `circuit_breaker_open` trực tiếp từ collection `budgets`); nếu đang mở → span có `status.code: "CIRCUIT_OPEN"`, dừng trace.

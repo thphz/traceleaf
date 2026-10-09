@@ -46,7 +46,7 @@ mongosh "$MONGO_URI" mongo/00_reset.js     # reset DB (thứ tự: 00 → 01 →
 
 - ✅ **P0 hoàn thành** — `src/config.py`, `.env`, `.env.example`, khung thư mục.
 - ⬜ **P1 chưa code** — `mongo/` rỗng theo kế hoạch.
-- ⬜ **P2 (simulator)** — code xong (`src/simulator.py`), đã pass toàn bộ unit checks & schema validation trên môi trường độc lập; chờ P1 để nghiệm thu chính thức.
+- ⬜ **P2 (simulator)** — code xong; đã kiểm tra bằng mongomock, **chưa** chạy trên MongoDB thật — chờ P1 để nghiệm thu.
 - ⬜ P3–P6 chưa code. `pipelines/`, `tests/`, `results/` đang **rỗng là đúng kế hoạch** — đừng xóa vì tưởng rác.
 - Docs đã audit 07/10/2026; tồn đọng còn lại liệt kê ở §11.
 

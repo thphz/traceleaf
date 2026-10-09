@@ -118,6 +118,10 @@ def _build_llm_span(
         cache_write_tokens = rng.randint(100, 400) if rng.random() < 0.20 else 0
         reasoning_tokens = rng.randint(50, 200) if rng.random() < 0.15 else 0
 
+        if scenario == "agent_loop":
+            # Cap OK span output_tokens va duration duoi 2000ms tren luoi 2s de tranh sibling overlap (R1)
+            output_tokens = min(output_tokens, 350)
+
         usage = {
             "input_tokens": int(input_tokens),
             "output_tokens": int(output_tokens),
@@ -129,6 +133,9 @@ def _build_llm_span(
         ttft_ms = rng.randint(180, 400)
         output_duration_ms = int(output_tokens * rng.uniform(2.5, 4.0))
         duration_ms = ttft_ms + output_duration_ms
+        if scenario == "agent_loop":
+            duration_ms = min(duration_ms, 1900)
+
         end_time = start_time + timedelta(milliseconds=duration_ms)
         latency_metrics = {
             "ttft_ms": int(ttft_ms),
@@ -296,7 +303,6 @@ def _build_trace(
     base_start_time: datetime,
     *,
     is_budget_circuit_open: bool = False,
-    pricing_case_index: int = 0,
 ) -> tuple[dict[str, Any], list[dict[str, Any]]]:
     """Xay dung 1 trace va danh sach span tuong ung trong bo nho."""
     root_span_id = f"{span_prefix}_00"
@@ -615,7 +621,6 @@ def generate(traces: int, seed: int = config.RANDOM_SEED) -> list[str]:
             rng=rng,
             base_start_time=base_time,
             is_budget_circuit_open=is_budget_circuit_open,
-            pricing_case_index=i,
         )
         all_traces.append(tr)
         all_spans.extend(sps)
