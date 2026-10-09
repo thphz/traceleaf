@@ -406,7 +406,7 @@ Ràng buộc bắt buộc tại các "mối nối":
 
 ## 8. Quy ước Git & nhịp làm việc nhóm
 
-- Nhánh: `main` (ổn định, luôn chạy được) + nhánh tính năng `feat/<phase>-<module>` (VD `feat/p3-cost-engine`), merge qua PR/peer-review nhanh trong nhóm.
+- Nhánh: `main` (ổn định, luôn chạy được) ← `dev` ← nhánh tính năng `feat/<phase>-<module>` (VD `feat/p3-cost-engine`). Nhánh `feat/*` mở PR vào `dev`; `dev` merge vào `main` tại mỗi tag tuần (`w1…w4`).
 - Commit: conventional — `feat(cost): pricing lookup theo cua so thoi gian`, `fix(worker): khong lap canh bao`.
 - Mỗi cuối tuần (thứ Tư): tag `w1`, `w2`, `w3`, `w4` mốc demo cho GVHD.
 - `results/` mẫu của lần chạy tốt commit vào repo (báo cáo trích dẫn nguồn này).

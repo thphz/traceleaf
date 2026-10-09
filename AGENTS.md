@@ -73,7 +73,7 @@ mongosh "$MONGO_URI" mongo/00_reset.js     # reset DB (thứ tự: 00 → 01 →
 ## 7. Quy ước code & git
 
 - Docs/báo cáo viết tiếng Việt; định danh code tiếng Anh; comment tiếng Việt ngắn gọn, chỉ ghi constraint mà code không tự hiện ra.
-- Nhánh `feat/<phase>-<module>` (VD `feat/p3-cost-engine`) → PR về `main`; `main` luôn chạy được.
+- Nhánh `feat/<phase>-<module>` (VD `feat/p3-cost-engine`) → PR vào `dev` → `dev` merge vào `main` tại mỗi tag tuần (`w1`…`w4`); `main` luôn chạy được.
 - Commit conventional, mô tả không dấu: `feat(cost): pricing lookup theo cua so thoi gian`.
 - Tag `w1`…`w4` vào cuối mỗi tuần (thứ Tư) làm mốc demo cho GVHD.
 - Commit `results/` mẫu của lần chạy tốt; không commit `.env`, `.venv/`, `__pycache__/`.

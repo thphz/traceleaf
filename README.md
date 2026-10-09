@@ -361,7 +361,7 @@ P0 moi truong -> P1 schema+seed -> P2 simulator --> P3 cost engine --+
 | **Trương Hoàng Phước Vinh** | Mô phỏng & cảnh báo | Simulator + budget 3 tầng + breaker + sơ đồ kiến trúc |
 | **Nguyễn Văn Quân** | Nghiên cứu nền, hiệu năng & minh chứng | Đặc tả + data dictionary + chương 1 · Index + `$percentile` + explain + chương 6 · chương 7 + `results/` + slide + checklist nộp |
 
-Quy ước Git: nhánh `feat/<phase>-<module>` → `main` (luôn chạy được) · commit conventional · tag `w1…w4` mỗi tuần.
+Quy ước Git: nhánh `feat/<phase>-<module>` → PR vào `dev` → `dev` merge vào `main` tại mỗi tag tuần (`w1…w4`); `main` luôn chạy được · commit conventional.
 
 ---
 
@@ -381,7 +381,7 @@ Tham khảo: [OTel GenAI](https://opentelemetry.io/docs/specs/semconv/gen-ai/) �
 ## 📄 Giấy phép & đóng góp
 
 - **License:** MIT — dùng tự do cho học tập/nghiên cứu, ghi nguồn TraceLeaf.
-- **Đóng góp:** mở issue / PR theo nhánh `feat/*`; mọi số liệu mới phải kèm script tái tạo trong `results/`.
+- **Đóng góp:** mở issue / PR theo nhánh `feat/*` vào `dev`; mọi số liệu mới phải kèm script tái tạo trong `results/`.
 
 ---
 
