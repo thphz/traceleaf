@@ -42,11 +42,11 @@ mongosh "$MONGO_URI" mongo/00_reset.js     # reset DB (thứ tự: 00 → 01 →
 
 ## 4. Trạng thái repo (agent xong phase nào cập nhật mục này)
 
-*Lần cuối cập nhật: 07/10/2026*
+*Lần cuối cập nhật: 12/10/2026*
 
 - ✅ **P0 hoàn thành** — `src/config.py`, `.env`, `.env.example`, khung thư mục.
-- ⬜ **P1 chưa code** — `mongo/` rỗng theo kế hoạch.
-- ⬜ **P2 (simulator)** — code xong; đã kiểm tra bằng mongomock, **chưa** chạy trên MongoDB thật — chờ P1 để nghiệm thu.
+- ✅ **P1 hoàn thành (12/10)** — `mongo/00_reset.js`, `01_collections.js` (4 collections + validator strict), `03_seed.js` (giá 2 kỳ + budget 5 USD + trace banking tĩnh); nghiệm thu: pricing = 2, negative test validator 6/6, chạy lại 2 lần không nhân đôi.
+- 🔶 **P2 (simulator)** — code xong; đã chạy chéo trên MongoDB thật (`--traces 50`: 51 traces/236 spans, ca `agent_loop` đúng 60 span = 50 OK + 10 CIRCUIT_OPEN) — còn nghiệm thu đủ `--traces 200` theo §8.
 - ⬜ P3–P6 chưa code. `pipelines/`, `tests/`, `results/` đang **rỗng là đúng kế hoạch** — đừng xóa vì tưởng rác.
 - Docs đã audit 07/10/2026; tồn đọng duy nhất còn lại: đề cương docx/pdf mục 7.1 ghi "sáu tuần, 13/10–23/11/2026" — user sửa tay trước khi nộp (xem ghi chú cuối §10 Kế hoạch chi tiết).
 

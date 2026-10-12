@@ -178,7 +178,7 @@ traceleaf/
 └── docs/                        # nghiên cứu, kế hoạch, đề cương
 ```
 
-> Trạng thái hiện tại (W1): đã có `config.py` + `.env` + docs kế hoạch. P2 (simulator) code xong, chờ P1 để nghiệm thu trên MongoDB thật. Các module còn lại triển khai theo roadmap bên dưới.
+> Trạng thái hiện tại (W2): P1 xong (`mongo/` 3 scripts, `model_pricing.countDocuments() = 2`). P2 simulator đã chạy chéo trên MongoDB thật (`--traces 50`, ca `agent_loop` đúng 60 span). Các module còn lại triển khai theo roadmap bên dưới.
 
 
 **Vì sao tách `traces` / `spans`?** Một phiên agent dài có hàng trăm span — nhét chung sẽ chạm giới hạn **16MB BSON**.

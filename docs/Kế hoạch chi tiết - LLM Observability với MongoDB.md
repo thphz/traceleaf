@@ -68,7 +68,7 @@
 **Khối công việc:**
 
 - [ ] **B2.1 — Chốt phương án lưu trữ (15/10).** Viết lại luận điểm chọn **Regular Document Collections** cho `traces`/`spans` (cập nhật linh hoạt `$set/$inc/$push` cho đánh giá bất đồng bộ, unique index, point lookup B-Tree tối ưu cho cây Trace); Time Series chỉ dành cho rollups tổng hợp — nội dung Bảng 3.
-- [ ] **B2.2 — Thiết kế collections (15–17/10).** Đặc tả 4 collections theo §4.1 (mục 4 file này): `traces`, `spans`, `model_pricing`, `budgets`. Viết script `01_collections.js` dùng `db.createCollection` + `$jsonSchema` validator; script `03_seed.js` nạp bảng giá gpt-4o (mẫu: uncached 2.50 / cache_read 1.25 / cache_write 2.50 / output 10.00 / reasoning 10.00 USD per 1M token, có `effective_from/to`) và một trace mẫu dạng banking agent.
+- [x] **B2.2 — Thiết kế collections (15–17/10, xong 12/10).** Đặc tả 4 collections theo §4.1 (mục 4 file này): `traces`, `spans`, `model_pricing`, `budgets`. Viết script `01_collections.js` dùng `db.createCollection` + `$jsonSchema` validator; script `03_seed.js` nạp bảng giá gpt-4o (mẫu: uncached 2.50 / cache_read 1.25 / cache_write 2.50 / output 10.00 / reasoning 10.00 USD per 1M token, có `effective_from/to`) và một trace mẫu dạng banking agent.
 - [ ] **B2.3 — Module tính chi phí `cost_engine.py` (17–19/10).** Cài đặt công thức 4.1–4.4 (đặc tả §4.2 file này), gồm: tra giá theo cửa sổ thời gian `effective_from ≤ t < effective_to` + khớp `model_pattern`; tính chi phí span; cộng dồn về trace (`$inc total_cost_usd`). Viết unit test với case kiểm chứng ở §4.2.
 - [ ] **B2.4 — Chạy thử ghi span + tính chi phí (19–20/10).** Simulator sinh 100–200 spans (có cache hit/miss, có reasoning tokens); kiểm tra tổng chi phí trace khớp tổng các span.
 - [ ] **B2.4b — Collector OpenCode thật (18–19/10).** Cài OpenCode + chạy `opencode serve` (REST `127.0.0.1:4096`, đặc tả OpenAPI tại `/doc`); viết `opencode_collector.py` kéo `GET /session/:id/message` và ánh xạ: session → trace, message assistant → span LLM (usage từ tokens input/output/cacheRead/cacheWrite), tool part → span TOOL; lưu cả chi phí OpenCode tự báo để đối chiếu với cost_engine.
@@ -308,7 +308,7 @@ Nguyên tắc làm việc: mỗi tuần mỗi người nộp phần việc trư�
 - [ ] Đúng template HUIT: bìa, danh mục bảng, tài liệu tham khảo, đánh số bảng/hình nhất quán.
 
 **Lược đồ (B):**
-- [ ] 4 collections tạo bằng script, có validator; chạy lại từ đầu (drop → init → seed) không lỗi.
+- [x] 4 collections tạo bằng script, có validator; chạy lại từ đầu (drop → init → seed) không lỗi. (P1 xong 12/10)
 - [ ] Đủ bộ chỉ mục mục 4.5 + pipeline `$percentile` chạy ra kết quả.
 
 **Chương trình (C):**
