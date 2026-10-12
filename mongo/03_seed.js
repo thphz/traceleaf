@@ -18,9 +18,19 @@
       effective_from: ISODate("2026-10-01"), effective_to: null,
       unit: "USD_PER_1M_TOKENS",
       rates: { uncached_input: 2.50, cache_read_input: 1.25, cache_write_input: 2.50,
-               standard_output: 10.00, reasoning_output: 10.00 } }
+               standard_output: 10.00, reasoning_output: 10.00 } },
+    // P2b: gia cong bo z.ai cho glm-5.3-flash (tra ngay 12/10/2026,
+    // https://docs.z.ai/guides/overview/pricing — USD/1M):
+    // input 0.15, cached 0.03, output 0.50; cache_write = uncached (API khong tach),
+    // reasoning = output (tinh nhu output). effective_from = ngay tra gia.
+    { _id: "price_zai_glm53flash_202610", provider: "zai",
+      model_pattern: "glm-5\\.3-flash",
+      effective_from: ISODate("2026-10-12"), effective_to: null,
+      unit: "USD_PER_1M_TOKENS",
+      rates: { uncached_input: 0.15, cache_read_input: 0.03, cache_write_input: 0.15,
+               standard_output: 0.50, reasoning_output: 0.50 } }
   ]);
-  print("[03] model_pricing: " + db.model_pricing.countDocuments({}) + " docs (ky vong 2).");
+  print("[03] model_pricing: " + db.model_pricing.countDocuments({}) + " docs (ky vong 3).");
 
   // --- 2. budgets: doc env neu co, fallback 5.0 / [0.5,0.8,1.0] ---
   const budgetLimit = parseFloat(process.env.BUDGET_LIMIT_USD || "5.0");

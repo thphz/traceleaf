@@ -57,16 +57,16 @@ git init && git checkout -b main
 # .gitignore: .venv/, __pycache__/, .env, results/*.json (giữ results mẫu)
 ```
 
-### 2.4. OpenCode — nguồn agent thật (dùng ở P2b)
+### 2.4. OpenCode — nguồn agent thật (dùng ở P2b, pin v2.0.26)
 
 ```bash
-npm install -g opencode@latest    # hoặc script cài chính thức từ opencode.ai
+npm install -g opencode@2.0.26     # pin version — API v2 đổi shape message giữa các bản
 opencode serve                    # server REST mặc định 127.0.0.1:4096
 ```
 
-- Đặc tả OpenAPI đầy đủ của server nằm tại `http://127.0.0.1:4096/doc` — **mở và đối chiếu tên trường chính xác trước khi viết collector** (OpenCode phát triển nhanh, schema có thể đổi giữa các phiên bản).
-- Endpoint chính: `GET /session` (danh sách session), `GET /session/:id/message` → `{ info: Message, parts: Part[] }[]` — message assistant mang thông tin model/provider, tokens (gồm cache) và cost do OpenCode tự tính; tool part mang tên tool + state input/output.
-- Có thể bảo vệ server bằng `OPENCODE_SERVER_PASSWORD` (HTTP basic auth) nếu mở ra ngoài máy cục bộ.
+- **API v2 (đã đối chiếu thật trên v2.0.26):** mọi endpoint có prefix `/api/*` — `GET /api/session` (danh sách session), `GET /api/session/:id/message` → `{data: [message], cursor: {next, previous}}` (phân trang theo `cursor.next`). Message **phẳng**: `tokens/cost/time/model{id, providerID}` nằm trực tiếp trên message, không còn bọc `{info, parts}`; tool-call nằm trong `content[]` của assistant (`{type: tool, id: call_*, name, state{status, input, output, error}}`). Bản `/doc` (OpenAPI) của v1 đã không còn — kiểm tra server sống bằng `GET /api/session`.
+- Message assistant mang thông tin model/provider, tokens (gồm `cache{read, write}`) và cost do OpenCode tự tính; tool part mang tên tool + state input/output.
+- Có thể bảo vệ server bằng `OPENCODE_SERVER_PASSWORD` (HTTP basic auth) nếu mở ra ngoài máy cục bộ. `OPENCODE_BASE_URL` (mặc định `http://127.0.0.1:4096`) là biến tùy chọn khi runtime, không thuộc 8 biến `.env` của đồ án.
 
 ---
 
@@ -361,18 +361,18 @@ Các bước (mỗi bước in kết quả chính + lưu `results/`):
 Đưa **agent AI coding thật** vào làm nguồn dữ liệu: OpenCode chạy server REST cục bộ (cài đặt + endpoint xem mục 2.4); collector kéo session thật và ánh xạ về lược đồ `traces`/`spans` theo chuẩn OTel GenAI/OpenInference của đồ án.
 
 ```python
-def collect(session_id: str | None = None) -> list[str]:
-    # Pull GET /session (hoặc /session/:id/message), ánh xạ và upsert vào db.
+def collect(base_url: str, session_id: str | None = None) -> list[str]:
+    # Pull GET /api/session/:id/message (loop cursor.next), ánh xạ và upsert vào db.
     # Idempotent: span _id = "oc_" + <messageID/partID> — chạy lại không nhân đôi.
 
-def watch(interval_s: int = 10) -> None:   # vòng poll cho demo live
+def watch(base_url: str, interval_s: int = 10) -> None:   # vòng poll cho demo live
 ```
 
-Quy tắc ánh xạ:
+Quy tắc ánh xạ (tên trường theo API v2 thật, đã đối chiếu v2.0.26 — xem 2.4):
 
-- **1 session OpenCode = 1 trace:** `conversation_id = session.id`, `workspace_id = "ws_opencode"`, `project_id` = thư mục làm việc, `tags: ["opencode", "production"]`, `start/end_time` từ message đầu/cuối.
-- **1 message assistant = 1 span LLM** (`operation_name: "chat"`): `model_config.request/response_model` = `modelID` của message; `usage` map từ tokens của message (input/output, cacheRead → `cache_read_tokens`, cacheWrite → `cache_write_tokens`; **tên trường chính xác đối chiếu tại `/doc`**); `io.input.messages` = các text part của lượt user ngay trước; `io.output.content` = text part phản hồi.
-- **1 tool part = 1 span TOOL** (`operation_name: "execute_tool"`): `name` = tên tool, `io.input/output` = state input/output của tool, `parent_span_id` = span LLM sinh ra nó, `status.code: "ERROR"` nếu tool lỗi.
+- **1 session OpenCode = 1 trace:** `conversation_id = session.id`, `workspace_id = "ws_opencode"`, `project_id` = thư mục làm việc, `tags: ["opencode", "production"]`, `start/end_time` từ span đầu/cuối; `has_error = true` nếu có span TOOL lỗi.
+- **1 message assistant = 1 span LLM** (`operation_name: "chat"`): `model_config.request/response_model` = `model.id` của message; `usage` map từ tokens phẳng của message (`input/output/reasoning` + `cache.read → cache_read_tokens`, `cache.write → cache_write_tokens`). **Lưu ý semantics:** OpenCode báo `input` **không** gồm `cache.read` (khác convention OTel) → collector ghi `input_tokens = input + cache.read` để giữ đúng tổng token tính phí khi đối chiếu cost, đồng thời vẫn thỏa bất biến `cache_read ≤ input_tokens` (§6). `io.input.messages` = text của lượt user ngay trước; `io.output.content` = text part phản hồi.
+- **1 tool part trong `content[]` = 1 span TOOL** (`operation_name: "execute_tool"`): `name` = tên tool, `io.input/output` = state input/output của tool, `parent_span_id` = span LLM sinh ra nó, `status.code: "ERROR"` nếu `state.status == "error"`.
 - **Đối chiếu chi phí (điểm nhấn báo cáo):** OpenCode tự tính cost từng message → lưu vào `io.metadata.opencode_reported_cost`; sau khi `cost_engine` chạy, so sánh và log chênh lệch — chứng minh công thức 4.1–4.4 đúng trên dữ liệu thật (chênh lệch chỉ đến từ bảng giá, nêu rõ trong báo cáo). Yêu cầu: seed thêm dòng `model_pricing` cho model mà OpenCode đang dùng.
 - Span ghi với `evaluations.status: "pending"` → eval_worker (5.6.3) pickup và chấm **nội dung thật** qua change streams như thường lệ.
 
@@ -422,7 +422,7 @@ Ràng buộc bắt buộc tại các "mối nối":
 - [x] **P0** — repo + MongoDB replica set + config (W1)
 - [x] **P1** — 4 collections + validator + seed giá/budget/trace tĩnh (W2, xong 12/10)
 - [ ] **P2** — simulator 200 traces + 4 ca đặc biệt (W2)
-- [ ] **P2b** — collector OpenCode ingest 1 session thật (W2)
+- [x] **P2b** — collector OpenCode ingest 1 session thật (W2, xong 12/10, OpenCode v2.0.26)
 - [ ] **P3** — cost engine + 4 unit test (trong đó case 0.00753) (W2)
 - [ ] **P4a** — budget 3 tầng + circuit breaker + test (W3)
 - [ ] **P4b** — eval worker change streams + fallback polling (W3)
