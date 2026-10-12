@@ -271,18 +271,26 @@ def recompute_trace(trace_id: str) -> None:  # đối chiếu: tổng span == to
 **5.6.1. Tầng cảnh báo (Vinh):**
 
 ```python
-def charge(workspace: str, amount_usd: float) -> list[str]:
-    # 1) budgets.updateOne({workspace_id}, {$inc: {current_spend_usd: amount}})   — nguyên tử
-    # 2) đọc lại ratio = current/limit; với mỗi mốc chưa nằm trong triggered[]:
-    #    budgets.updateOne({...}, {$push: {triggered: mốc}})   # chống lặp cảnh báo
-    #    alerts.insertOne({workspace, level, ratio, message, at})
-    #    in log "[ALERT 80%] ..."
-    # 3) trả danh sách mốc vừa bắn
+# Hằng số theo đặc tả §5.6.1: ngưỡng burn rate = budget_limit / BURN_RATE_DIVISOR mỗi phút
+BURN_RATE_DIVISOR = 10
 
-def is_open(workspace: str) -> bool            # simulator hỏi trước mỗi span
-def trip(workspace: str, reason: str) -> None  # bật circuit_breaker_open, đóng alerts
-def check_burn_rate(workspace: str, window_s: int = 60) -> bool
-    # tổng spend trong window vượt BUDGET_LIMIT/10 mỗi phút → trip
+def charge(workspace: str, amount_usd: float, *, trace_id: str | None = None) -> list[str]:
+    # 1) find_one_and_update({workspace_id}, {$inc: {current_spend_usd: amount}}, return_document=AFTER) — nguyên tử
+    #    Nếu workspace không tồn tại trong budgets -> in warning, trả về [], không raise
+    # 2) tính ratio = current/limit; với mỗi mốc (config.ALERT_THRESHOLDS) theo thứ tự tăng dần mà ratio + 1e-9 >= t:
+    #    lưu chuỗi level ("WARN_50", "WARN_80", "HARD_100") vào triggered[]
+    #    update_one({workspace_id, triggered: {$ne: level}}, {$push: {triggered: level}})  # điều kiện chống lặp
+    #    Nếu modified_count == 1: alerts.insert_one({...}) và in log "[ALERT ...%]"
+    # 3) Nếu trace_id được truyền và số span OK (status.code != "CIRCUIT_OPEN") >= CIRCUIT_BREAKER_MAX_SPANS:
+    #    trip(workspace, "span_count_exceeded")
+    # 4) trả danh sách level vừa bắn trong lần gọi này (không gồm CIRCUIT_BREAKER)
+
+def is_open(workspace: str) -> bool            # simulator hỏi trước mỗi span, đọc circuit_breaker_open
+def trip(workspace: str, reason: str) -> None  # find_one_and_update điều kiện {$ne: true}, bật circuit_breaker_open, ghi 1 alert CIRCUIT_BREAKER
+def check_burn_rate(workspace: str, window_s: int = 60, *, until: datetime | None = None) -> bool
+    # until mặc định là start_time mới nhất của span đã tính phí (costed span) của workspace (giữ tính tất định)
+    # tổng spend của các trace thuộc workspace trong khoảng (until - window_s, until]
+    # vượt budget_limit_usd / BURN_RATE_DIVISOR * window_s / 60 -> trip("burn_rate_exceeded") và trả về True
 ```
 
 Test (`test_budget_alert.py`): nạp 2.60 → 1 cảnh báo (50%); nạp tiếp tới 4.10 → đúng 1 cảnh báo 80%; tới 5.20 → 1 cảnh báo 100%; nạp thêm nữa → **không** cảnh báo mới (đếm `alerts` = 3).
@@ -424,7 +432,7 @@ Ràng buộc bắt buộc tại các "mối nối":
 - [x] **P2** — simulator 200 traces + 4 ca đặc biệt (W2) — xong 12/10
 - [x] **P2b** — collector OpenCode ingest 1 session thật (W2, xong 12/10, OpenCode v2.0.26)
 - [ ] **P3** — cost engine + 4 unit test (trong đó case 0.00753) (W2)
-- [ ] **P4a** — budget 3 tầng + circuit breaker + test (W3)
+- [x] **P4a** — budget 3 tầng + circuit breaker + test (W3, xong 13/10)
 - [ ] **P4b** — eval worker change streams + fallback polling (W3)
 - [ ] **P5** — indexes + $percentile + bằng chứng explain (W4)
 - [ ] **P6** — run_demo + README + tổng duyệt 3 lần PASS (W4)
