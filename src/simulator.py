@@ -12,6 +12,7 @@ import random
 from typing import Any
 
 import pymongo
+import pymongo.database
 
 from src import config
 
@@ -573,7 +574,12 @@ def gen_trace(workspace: str, scenario: str, *, index: int | None = None) -> str
 
 
 def generate(traces: int, seed: int = config.RANDOM_SEED) -> list[str]:
-    """Sinh toan bo traces trong bo nho, xoa ban ghi cu va bulk-insert."""
+    """Sinh toan bo traces trong bo nho, xoa ban ghi cu va bulk-insert.
+
+    Luu y ops: doc co breaker 1 lan cho ca batch nen neu chay lai simulator
+    khi breaker da mo (ma khong reset DB) thi ca agent_loop bi thu thanh
+    1 span CIRCUIT_OPEN — chuoi demo chuan luon chay 00_reset.js truoc.
+    """
     if traces < 8:
         raise ValueError("traces phai >= 8 de chua du tat ca 4 nhom ca dac biet")
 
@@ -674,7 +680,7 @@ def main() -> None:
         choices=sorted(list(SCENARIOS)),
         help="Sinh don le 1 trace theo scenario",
     )
-    parser.add_argument("--workspace", type=str, default=DEFAULT_WORKSPACE, help="Workspace ID")
+    parser.add_argument("--workspace", type=str, default=DEFAULT_WORKSPACE, help="Workspace ID (chi tac dung voi --scenario don le; generate() batch luon dung DEFAULT_WORKSPACE)")
 
     args = parser.parse_args()
 

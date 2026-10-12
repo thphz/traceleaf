@@ -274,10 +274,11 @@ traceleaf/
 ## 6. Kịch bản demo end-to-end (tổng duyệt tuần 4)
 
 1. `03_seed.js`: nạp bảng giá gpt-4o (2 kỳ hiệu lực) + ngân sách `budget_limit = 5 USD`.
-2. `simulator.py` sinh ~200 traces/spans, cài 3 ca đặc biệt:
+2. `simulator.py` sinh ~200 traces/spans, cài 4 ca đặc biệt:
    - **Ca thường:** có cache_read/miss trộn lẫn → chứng minh công thức 4.2.
    - **Ca agent lặp vô hạn:** 1 trace 60 span trong 2 phút → tầng 3 circuit breaker ngắt, log cảnh báo burn-rate.
    - **Ca ảo giác:** vài span nội dung mâu thuẫn ngữ cảnh → worker gắn `flag: true`, trace cha có `has_hallucination: true`.
+   - **Ca biên giá (`pricing_boundary`):** 2 span giống hệt nhau đặt trước/sau `2026-10-01` (usage C1 cố định: input 2100 / cache_read 1536 / output 420) → chứng minh giá động Q2 > Q3.
 2b. **Nguồn thật (điểm nhấn):** giao 1 việc thật cho OpenCode (ví dụ `opencode run "..."` sửa lỗi nhỏ), collector ingest session → cây trace thật (span LLM + TOOL); chạy `cost_engine` và **đối chiếu chi phí tự tính với chi phí OpenCode tự báo** — chênh lệch chỉ đến từ bảng giá, nêu rõ trong báo cáo.
 3. Chạy `cost_engine` → `current_spend_usd` vượt 50% → 80% → 100%: 3 cảnh báo bắn đúng từng mốc, mỗi mốc 1 lần.
 4. `model_report.js`: bảng P50/P95/P99 latency + TTFT + chi phí theo mô hình (kết quả đưa thẳng vào chương 6).

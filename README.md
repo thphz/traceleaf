@@ -161,6 +161,7 @@ traceleaf/
 │   ├── 03_seed.js               # model_pricing 2 kỳ + budget 5 USD + trace tĩnh (P1)
 │   └── 02_indexes.js            # compound + partial + TTL (P5)
 ├── src/
+│   ├── __init__.py              # package marker (P2)
 │   ├── config.py                # đọc .env, hằng số ngưỡng (ĐÃ CÓ)
 │   ├── simulator.py             # sinh trace/span + 4 ca đặc biệt (P2)
 │   ├── opencode_collector.py    # thu session thật từ OpenCode server (P2b)
@@ -177,7 +178,7 @@ traceleaf/
 └── docs/                        # nghiên cứu, kế hoạch, đề cương
 ```
 
-> Trạng thái hiện tại (W1): đã có `config.py` + `.env` + docs kế hoạch. Các module triển khai theo roadmap bên dưới.
+> Trạng thái hiện tại (W1): đã có `config.py` + `.env` + docs kế hoạch. P2 (simulator) code xong, chờ P1 để nghiệm thu trên MongoDB thật. Các module còn lại triển khai theo roadmap bên dưới.
 
 
 **Vì sao tách `traces` / `spans`?** Một phiên agent dài có hàng trăm span — nhét chung sẽ chạm giới hạn **16MB BSON**.
