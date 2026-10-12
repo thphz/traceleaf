@@ -371,6 +371,7 @@ Quy ước Git: nhánh `feat/<phase>-<module>` → PR vào `dev` → `dev` merge
 | Tài liệu | Nội dung |
 |---|---|
 | `docs/LLM Observability Với MongoDB.md` | Nghiên cứu nền: OTel vs OpenInference, 4 chiều viễn thám, lược đồ, bảng giá động |
+| `docs/Quan_B1.1_B1.2_LLM_Observability_MongoDB.md` | Nghiên cứu B1.1–B1.2 (Quân): OTel GenAI vs OpenInference, Document vs Time Series, data dictionary 4 chiều |
 | `docs/Kế hoạch chi tiết - LLM Observability với MongoDB.md` | Mục tiêu, bố cục 7 chương, lộ trình 4 tuần, đặc tả module, DoD |
 | `docs/ke-hoach-trien-khai-code.md` | Implementation plan: cấu trúc repo, 6 phase, hợp đồng dữ liệu, test |
 | `docs/Đề cương - LLM Observability với MongoDB.pdf` (+ `.docx`) | Đề cương chính thức nộp khoa |
