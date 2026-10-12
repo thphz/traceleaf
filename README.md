@@ -158,7 +158,7 @@ traceleaf/
 ├── mongo/
 │   ├── 00_reset.js              # drop database (P1)
 │   ├── 01_collections.js        # createCollection + $jsonSchema (P1)
-│   ├── 03_seed.js               # model_pricing 2 kỳ + budget 5 USD + trace tĩnh (P1)
+│   ├── 03_seed.js               # model_pricing 2 kỳ + giá glm-5.3-flash (P2b) + budget 5 USD + trace tĩnh
 │   └── 02_indexes.js            # compound + partial + TTL (P5)
 ├── src/
 │   ├── __init__.py              # package marker (P2)
@@ -172,13 +172,15 @@ traceleaf/
 │   ├── model_report.js          # $percentile theo model (P5)
 │   └── trace_tree.js            # tái lập cây trace (P5)
 ├── tests/
+│   ├── test_opencode_collector.py # 5 case mapping + idempotency (P2b, ĐÃ CÓ)
+│   ├── fixtures/                # snapshot API v2 thật (session + messages)
 │   ├── test_cost_engine.py      # 4 case (P3)
 │   └── test_budget_alert.py     # ngưỡng 50/80/100 không lặp (P4a)
 ├── results/                     # kết quả chạy phục vụ báo cáo (P5-P6)
 └── docs/                        # nghiên cứu, kế hoạch, đề cương
 ```
 
-> Trạng thái hiện tại (W2): P1 xong (`mongo/` 3 scripts, `model_pricing.countDocuments() = 2`). P2 simulator đã chạy chéo trên MongoDB thật (`--traces 50`, ca `agent_loop` đúng 60 span). Các module còn lại triển khai theo roadmap bên dưới.
+> Trạng thái hiện tại (W2): P1 xong; P2b xong (`opencode_collector.py`, OpenCode v2.0.26, `model_pricing.countDocuments() = 3`, live 155 spans tag `opencode`). P2 simulator đã chạy chéo trên MongoDB thật. Các module còn lại triển khai theo roadmap bên dưới.
 
 
 **Vì sao tách `traces` / `spans`?** Một phiên agent dài có hàng trăm span — nhét chung sẽ chạm giới hạn **16MB BSON**.
@@ -192,7 +194,7 @@ traceleaf/
 | MongoDB Community Server | **>= 7.0** (cần `$percentile`) | Khuyến nghị 8.x, chạy service local |
 | mongosh | bản mới | chạy script init/seed |
 | Python | **3.12** | `pip install pymongo python-dotenv pytest` |
-| OpenCode (tùy chọn, P2b) | bản mới | agent coding OSS = nguồn telemetry thật |
+| OpenCode (tùy chọn, P2b) | v2.0.26 (pin) | agent coding OSS = nguồn telemetry thật |
 
 > BẮT BUỘC: **single-node replica set** — Change Streams (eval worker) KHÔNG chạy trên standalone.
 
@@ -313,22 +315,22 @@ db.spans.createIndex({ created_at: 1 },
 Điểm nhấn của đồ án: ngoài dữ liệu mô phỏng còn ingest **session agent AI thật**.
 
 ```bash
-npm install -g opencode@latest
-opencode serve                      # REST 127.0.0.1:4096 — OpenAPI tại /doc
-python -m src.opencode_collector
+npm install -g opencode@2.0.26      # pin version (API v2 doi shape message)
+opencode serve                      # REST 127.0.0.1:4096 — API prefix /api/*
+python -m src.opencode_collector --session <id>
 ```
 
 | Ánh xạ | OpenCode | → TraceLeaf |
 |---|---|---|
 | 1 session | `session.id` | 1 trace (`workspace_id: ws_opencode`) |
-| 1 message assistant | `modelID` + tokens + cost | 1 span LLM (`operation_name: chat`) |
-| 1 tool part | tên tool + input/output | 1 span TOOL (con của span LLM) |
+| 1 message assistant | `model.id` + `tokens{input,output,reasoning,cache.read,write}` + `cost` | 1 span LLM (`operation_name: chat`) |
+| 1 tool-call trong `content[]` | tên tool + `state.input/output/error` | 1 span TOOL (con của span LLM) |
 
 - **Idempotent:** span `_id = "oc_" + messageID/partID` — chạy lại không nhân đôi.
 - **Đối chiếu cost:** cost OpenCode lưu vào `io.metadata.opencode_reported_cost`; chênh lệch chỉ đến từ bảng giá.
 - **NLI chấm nội dung thật** qua change streams như thường lệ.
 
-> OpenCode phát triển nhanh — **mở `/doc` đối chiếu tên trường trước khi viết collector**, pin phiên bản, fallback luôn sẵn: simulator.
+> OpenCode v2 đổi shape message (phẳng, không còn `{info, parts}`) + prefix `/api/*` — collector viết theo API v2.0.26 đã đối chiếu thật. Fallback luôn sẵn: simulator.
 
 
 ---

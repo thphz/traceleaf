@@ -57,7 +57,7 @@ git init && git checkout -b main
 # .gitignore: .venv/, __pycache__/, .env, results/*.json (giữ results mẫu)
 ```
 
-### 2.4. OpenCode — nguồn agent thật (dùng ở P2b)
+### 2.4. OpenCode — nguồn agent thật (dùng ở P2b, pin v2.0.26)
 
 ```bash
 npm install -g opencode@latest    # hoặc script cài chính thức từ opencode.ai
@@ -422,7 +422,7 @@ Ràng buộc bắt buộc tại các "mối nối":
 - [x] **P0** — repo + MongoDB replica set + config (W1)
 - [x] **P1** — 4 collections + validator + seed giá/budget/trace tĩnh (W2, xong 12/10)
 - [ ] **P2** — simulator 200 traces + 4 ca đặc biệt (W2)
-- [ ] **P2b** — collector OpenCode ingest 1 session thật (W2)
+- [x] **P2b** — collector OpenCode ingest 1 session thật (W2, xong 12/10, OpenCode v2.0.26)
 - [ ] **P3** — cost engine + 4 unit test (trong đó case 0.00753) (W2)
 - [ ] **P4a** — budget 3 tầng + circuit breaker + test (W3)
 - [ ] **P4b** — eval worker change streams + fallback polling (W3)
