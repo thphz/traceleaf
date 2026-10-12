@@ -420,7 +420,7 @@ Ràng buộc bắt buộc tại các "mối nối":
 ## 9. Checklist tiến độ code (đối chiếu Bảng 5 đề cương)
 
 - [x] **P0** — repo + MongoDB replica set + config (W1)
-- [ ] **P1** — 4 collections + validator + seed giá/budget/trace tĩnh (W2)
+- [x] **P1** — 4 collections + validator + seed giá/budget/trace tĩnh (W2, xong 12/10)
 - [ ] **P2** — simulator 200 traces + 4 ca đặc biệt (W2)
 - [ ] **P2b** — collector OpenCode ingest 1 session thật (W2)
 - [ ] **P3** — cost engine + 4 unit test (trong đó case 0.00753) (W2)
