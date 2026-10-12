@@ -4,6 +4,7 @@
 
 (function () {
   // --- 1. model_pricing: 2 ky gia, nguyen van §5.3 ---
+  // Nhan q2/q3 la ky noi bo (khong theo quy duong lich) — giu nguyen, dung doi.
   db.model_pricing.deleteMany({});
   db.model_pricing.insertMany([
     { _id: "price_openai_gpt4o_q2", provider: "openai",

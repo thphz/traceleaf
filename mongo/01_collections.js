@@ -5,10 +5,11 @@
 function ensureCollection(name, validator) {
   const exists = db.getCollectionNames().includes(name);
   if (!exists) {
-    db.createCollection(name, { validator: validator, validationLevel: "strict" });
+    // validationAction khai tuong minh (default MongoDB da la error)
+    db.createCollection(name, { validator: validator, validationLevel: "strict", validationAction: "error" });
     print(`[01] created '${name}' + validator strict.`);
   } else {
-    db.runCommand({ collMod: name, validator: validator, validationLevel: "strict" });
+    db.runCommand({ collMod: name, validator: validator, validationLevel: "strict", validationAction: "error" });
     print(`[01] '${name}' da ton tai — da collMod lai validator strict.`);
   }
 }
@@ -40,7 +41,8 @@ const spansValidator = {
           reasoning_tokens: { bsonType: "int", minimum: 0 }
         }
       },
-      cost_usd: { bsonType: ["double", "null"] },
+      // Nhan int: mongosh parse 0 thanh int32 khi debug; production Python ghi float
+      cost_usd: { bsonType: ["double", "int", "null"] },
       io: { bsonType: "object" },
       evaluations: { bsonType: "object" },
       status: {
