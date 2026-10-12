@@ -1,0 +1,195 @@
+"""Module budget_alert — quan tri ngan sach 3 tang va circuit breaker.
+
+Dac ta:
+- Tang 1: theo doi dinh muc va cap nhat nguyen tu $inc vao budgets.current_spend_usd.
+- Tang 2: canh bao phan tang (50%, 80%, 100%) chong lap canh bao bang mang triggered[].
+- Tang 3: burn-rate anomaly va circuit breaker ngat provider khi trace vuot nguong span.
+"""
+
+from datetime import datetime, timedelta, timezone
+from typing import Any
+
+from pymongo import MongoClient, ReturnDocument
+
+from src import config
+
+# Spec §5.6.1: nguong burn rate = budget_limit / 10 moi phut
+BURN_RATE_DIVISOR = 10
+
+# Module-level singleton MongoClient theo AGENTS §10.2
+CLIENT: MongoClient = MongoClient(config.MONGO_URI)
+DB = CLIENT[config.DB_NAME]
+
+
+def _level_name(t: float) -> str:
+    """Chuyen doi ti le nguong sang chuoi ten level (WARN_50, WARN_80, HARD_100)."""
+    if t < 1.0:
+        return f"WARN_{round(t * 100)}"
+    return "HARD_100"
+
+
+def charge(workspace: str, amount_usd: float, *, trace_id: str | None = None) -> list[str]:
+    """Tru chi phi vao ngan sach workspace va kiem tra nguong canh bao.
+
+    Args:
+        workspace: Ma workspace (workspace_id).
+        amount_usd: So tien can tru (USD, >= 0).
+        trace_id: Ma trace hien tai (tuy chon) dung cho kiem tra circuit breaker.
+
+    Returns:
+        Danh sach cac muc canh bao moi duoc ban trong lan goi nay (khong gom CIRCUIT_BREAKER).
+    """
+    if amount_usd < 0:
+        raise ValueError(f"amount_usd khong duoc am, nhan {amount_usd}")
+
+    # Tang 1: Cap nhat nguyen tu current_spend_usd va lay doc sau cap nhat
+    doc = DB.budgets.find_one_and_update(
+        {"workspace_id": workspace},
+        {"$inc": {"current_spend_usd": amount_usd}},
+        return_document=ReturnDocument.AFTER,
+    )
+    if doc is None:
+        print(f"[WARN] Unknown workspace: {workspace}")
+        return []
+
+    current_spend = float(doc.get("current_spend_usd", 0.0))
+    budget_limit = float(doc.get("budget_limit_usd", 0.0))
+    ratio = (current_spend / budget_limit) if budget_limit > 0 else 0.0
+
+    fired_levels: list[str] = []
+
+    # Tang 2: Kiem tra cac moc canh bao theo thu tu tang dan
+    for t in sorted(config.ALERT_THRESHOLDS):
+        if ratio + 1e-9 >= t:
+            level = _level_name(t)
+            # Cap nhat co dieu kien de dam bao moi level chi duoc ban dung 1 lan
+            res = DB.budgets.update_one(
+                {"workspace_id": workspace, "triggered": {"$ne": level}},
+                {"$push": {"triggered": level}},
+            )
+            if res.modified_count == 1:
+                fired_levels.append(level)
+                tag = "[ALERT 100% HARD]" if level == "HARD_100" else f"[ALERT {round(t * 100)}%]"
+                msg = f"{tag} {workspace} spend {current_spend:.2f}/{budget_limit:.2f} USD ({ratio * 100:.1f}%)"
+                alert_doc: dict[str, Any] = {
+                    "workspace_id": workspace,
+                    "level": level,
+                    "ratio": round(ratio, 4),
+                    "spend_usd": round(current_spend, 5),
+                    "limit_usd": budget_limit,
+                    "message": msg,
+                    "at": datetime.now(timezone.utc),  # Runtime metadata, loai khoi kiem tra tinh tat dinh
+                }
+                DB.alerts.insert_one(alert_doc)
+                print(msg)
+
+    # Tang 3 (Circuit Breaker theo so span): kiem tra trace hien tai
+    if trace_id is not None:
+        ok_spans = DB.spans.count_documents({
+            "trace_id": trace_id,
+            "status.code": {"$ne": "CIRCUIT_OPEN"},
+        })
+        if ok_spans >= config.CIRCUIT_BREAKER_MAX_SPANS:
+            trip(workspace, "span_count_exceeded")
+
+    return fired_levels
+
+
+def is_open(workspace: str) -> bool:
+    """Kiem tra xem circuit breaker cua workspace da mo hay chua."""
+    doc = DB.budgets.find_one({"workspace_id": workspace}, {"circuit_breaker_open": 1})
+    if not doc:
+        return False
+    return bool(doc.get("circuit_breaker_open", False))
+
+
+def trip(workspace: str, reason: str) -> None:
+    """Kich hoat circuit breaker cho workspace, ghi alert va log."""
+    budget_doc = DB.budgets.find_one_and_update(
+        {"workspace_id": workspace, "circuit_breaker_open": {"$ne": True}},
+        {
+            "$set": {"circuit_breaker_open": True},
+            "$push": {"triggered": "CIRCUIT_BREAKER"},
+        },
+        return_document=ReturnDocument.AFTER,
+    )
+    if budget_doc is not None:
+        msg = f"[CIRCUIT BREAKER] {workspace} tripped: {reason}"
+        spend_usd = float(budget_doc.get("current_spend_usd", 0.0))
+        limit_usd = float(budget_doc.get("budget_limit_usd", 0.0))
+        ratio = (spend_usd / limit_usd) if limit_usd > 0 else 0.0
+
+        alert_doc: dict[str, Any] = {
+            "workspace_id": workspace,
+            "level": "CIRCUIT_BREAKER",
+            "ratio": round(ratio, 4),
+            "spend_usd": round(spend_usd, 5),
+            "limit_usd": limit_usd,
+            "reason": reason,
+            "message": msg,
+            "at": datetime.now(timezone.utc),  # Runtime metadata, loai khoi kiem tra tinh tat dinh
+        }
+        DB.alerts.insert_one(alert_doc)
+        print(msg)
+
+
+
+def check_burn_rate(
+    workspace: str,
+    window_s: int = 60,
+    *,
+    until: datetime | None = None,
+) -> bool:
+    """Kiem tra toc do chi tieu (burn rate) trong cua so thoi gian window_s.
+
+    Args:
+        workspace: Ma workspace can kiem tra.
+        window_s: Cua so thoi gian kiem tra tinh bang giay (mac dinh 60s).
+        until: Moc thoi gian ket thuc cua so (mac dinh la start_time moi nhat cua span da tinh phi).
+
+    Returns:
+        True neu spend > limit va da trip circuit breaker, False neu binh thuong.
+    """
+    trace_ids = [t["_id"] for t in DB.traces.find({"workspace_id": workspace}, {"_id": 1})]
+    if not trace_ids:
+        return False
+
+    if until is None:
+        # Mac dinh moc den la start_time moi nhat cua span da tinh phi de giu tinh tat dinh
+        latest_span = DB.spans.find_one(
+            {"trace_id": {"$in": trace_ids}, "cost_usd": {"$type": "number"}},
+            sort=[("start_time", -1)],
+        )
+        if not latest_span or "start_time" not in latest_span:
+            return False
+        until = latest_span["start_time"]
+
+    window_start = until - timedelta(seconds=window_s)
+    pipeline = [
+        {
+            "$match": {
+                "trace_id": {"$in": trace_ids},
+                "cost_usd": {"$type": "number"},
+                "start_time": {"$gt": window_start, "$lte": until},
+            }
+        },
+        {
+            "$group": {
+                "_id": None,
+                "total_spend": {"$sum": "$cost_usd"},
+            }
+        },
+    ]
+    res = list(DB.spans.aggregate(pipeline))
+    spend = float(res[0]["total_spend"]) if res else 0.0
+
+    doc = DB.budgets.find_one({"workspace_id": workspace})
+    if not doc:
+        return False
+    budget_limit_usd = float(doc.get("budget_limit_usd", config.BUDGET_LIMIT_USD))
+    limit = (budget_limit_usd / BURN_RATE_DIVISOR) * (window_s / 60.0)
+
+    if spend > limit:
+        trip(workspace, "burn_rate_exceeded")
+        return True
+    return False
