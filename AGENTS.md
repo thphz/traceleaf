@@ -45,7 +45,9 @@ mongosh "$MONGO_URI" mongo/00_reset.js     # reset DB (thứ tự: 00 → 01 →
 *Lần cuối cập nhật: 07/10/2026*
 
 - ✅ **P0 hoàn thành** — `src/config.py`, `.env`, `.env.example`, khung thư mục.
-- ⬜ P1–P6 chưa code. `mongo/`, `pipelines/`, `tests/`, `results/` đang **rỗng là đúng kế hoạch** — đừng xóa vì tưởng rác.
+- ⬜ **P1 chưa code** — `mongo/` rỗng theo kế hoạch.
+- ⬜ **P2 (simulator)** — code xong; đã kiểm tra bằng mongomock, **chưa** chạy trên MongoDB thật — chờ P1 để nghiệm thu.
+- ⬜ P3–P6 chưa code. `pipelines/`, `tests/`, `results/` đang **rỗng là đúng kế hoạch** — đừng xóa vì tưởng rác.
 - Docs đã audit 07/10/2026; tồn đọng duy nhất còn lại: đề cương docx/pdf mục 7.1 ghi "sáu tuần, 13/10–23/11/2026" — user sửa tay trước khi nộp (xem ghi chú cuối §10 Kế hoạch chi tiết).
 
 ## 5. Nguyên tắc bất di bất dịch (vi phạm một điều là phá demo)
@@ -71,7 +73,7 @@ mongosh "$MONGO_URI" mongo/00_reset.js     # reset DB (thứ tự: 00 → 01 →
 ## 7. Quy ước code & git
 
 - Docs/báo cáo viết tiếng Việt; định danh code tiếng Anh; comment tiếng Việt ngắn gọn, chỉ ghi constraint mà code không tự hiện ra.
-- Nhánh `feat/<phase>-<module>` (VD `feat/p3-cost-engine`) → PR về `main`; `main` luôn chạy được.
+- Nhánh `feat/<phase>-<module>` (VD `feat/p3-cost-engine`) → PR vào `dev` → `dev` merge vào `main` tại mỗi tag tuần (`w1`…`w4`); `main` luôn chạy được.
 - Commit conventional, mô tả không dấu: `feat(cost): pricing lookup theo cua so thoi gian`.
 - Tag `w1`…`w4` vào cuối mỗi tuần (thứ Tư) làm mốc demo cho GVHD.
 - Commit `results/` mẫu của lần chạy tốt; không commit `.env`, `.venv/`, `__pycache__/`.

@@ -87,8 +87,9 @@ traceleaf/
 │   ├── 03_seed.js               # model_pricing (2 kỳ giá) + budgets + trace tĩnh (Phase 1)
 │   └── 02_indexes.js            # compound + partial + TTL  (Phase 5 — tạo sau để còn so sánh explain)
 ├── src/
+│   ├── __init__.py              # package marker (Phase 2)
 │   ├── config.py                # đọc .env, hằng số ngưỡng (Phase 0)
-│   ├── simulator.py             # sinh trace/span + 3 ca đặc biệt (Phase 2)
+│   ├── simulator.py             # sinh trace/span + 4 ca đặc biệt (Phase 2)
 │   ├── opencode_collector.py    # thu session thật từ OpenCode server (Phase 2b)
 │   ├── cost_engine.py           # công thức 4.1–4.4 (Phase 3)
 │   ├── budget_alert.py          # 3 tầng cảnh báo + circuit breaker (Phase 4)
@@ -116,7 +117,7 @@ P0 môi trường → P1 schema+seed → P2 simulator ──→ P3 cost engine �
 | :--- | :--- | :--- | :--- | :--- |
 | **P0** Môi trường & khung repo | W1 (08–09/10) | **Phát** | Mục 2 + `config.py` + `.env.example` + cấu trúc thư mục | `python -c "from src.config import MONGO_URI; print(MONGO_URI)"` in URI |
 | **P1** Collections + seed | W2 (15–16/10) | **Phát** | `00_reset.js`, `01_collections.js` (4 collections + validator), `03_seed.js` (bảng giá 2 kỳ, budget 5 USD, 1 trace banking tĩnh) | `mongosh mongodb://localhost:27017/traceleaf?replicaSet=rs0 mongo/00_reset.js` rồi `01`, `03` → `db.model_pricing.countDocuments()` = 2 |
-| **P2** Simulator | W2 (16–18/10) | Vinh | `simulator.py`: sinh ~200 traces/spans, 3 ca đặc biệt, ghi DB | `python -m src.simulator --traces 200` → `db.spans.countDocuments()` ≈ 600–900; ca loop có đúng 60 span |
+| **P2** Simulator | W2 (16–18/10) | Vinh | `simulator.py`: sinh ~200 traces/spans, 4 ca đặc biệt, ghi DB | `python -m src.simulator --traces 200` → `db.spans.countDocuments()` ≈ 600–900; ca loop có đúng 60 span |
 | **P2b** OpenCode collector | W2 (18–19/10) | **Phát** | `opencode_collector.py`: kéo session thật từ server OpenCode (`127.0.0.1:4096`), ánh xạ session → trace, message assistant → span LLM, tool part → span TOOL (mục 5.10) | chạy 1 session thật → số span khớp số message assistant + tool part; span có tag `opencode` |
 | **P3** Cost engine | W2 (18–20/10) | **Phát** | `cost_engine.py` + `test_cost_engine.py` (case 0.00753) | `pytest tests/test_cost_engine.py` pass; `python -m src.cost_engine --trace <id>` cập nhật `total_cost_usd` |
 | **P4a** Budget alerts | W3 (22–24/10) | Vinh | `budget_alert.py` + test ngưỡng 50/80/100 không lặp, circuit breaker | `pytest tests/test_budget_alert.py` pass; log 3 cảnh báo đúng mốc |
@@ -211,8 +212,8 @@ db.model_pricing.insertMany([
 Nguồn dữ liệu **giả lập** (khối lượng lớn, tái lập được, chứa các ca lỗi cố ý). Nguồn dữ liệu **thật** từ agent OpenCode — xem mục 5.10.
 
 ```python
-def gen_trace(workspace: str, scenario: str) -> str:      # trả về trace_id
-    # scenario ∈ {"normal", "cached", "agent_loop", "hallucination"}
+def gen_trace(workspace: str, scenario: str, *, index: int | None = None) -> str:  # trả về trace_id
+    # scenario ∈ {"normal", "cached", "agent_loop", "hallucination", "pricing_boundary"}
 def generate(traces: int, seed: int = 42) -> list[str]    # ghi DB, trả danh sách trace_id
 ```
 
@@ -220,12 +221,23 @@ Quy tắc sinh:
 
 - Cây span mỗi trace: `AGENT → (LLM chat, RETRIEVER, TOOL)` lặp 2–6 bước; `start_time` tăng dần trong ngày 06/10/2026 (rơi vào kỳ giá Q3).
 - `usage` ngẫu nhiên nhưng **đảm bảo** `cache_read ≤ input_tokens`; ~60% span "normal" có cache_read = 0, span "cached" có cache_read ≈ 70% input.
-- **3 ca đặc biệt** (đặt tên trong `tags` để lọc khi demo):
-  - `agent_loop`: đúng **60 span** LLM liên tiếp trong ~120s (goal-drift) → kích hoạt circuit breaker ở P4a.
+- **4 ca đặc biệt** (đặt tên trong `tags` để lọc khi demo):
+  - `agent_loop`: đúng **60 span** (1 AGENT gốc + 59 LLM) liên tiếp trong ~120s (goal-drift) → kích hoạt circuit breaker ở P4a.
   - `hallucination`: 5 span có `io.output.content` mâu thuẫn ngữ cảnh (đánh dấu sẵn `expected_hallucination: true` trong nội dung để NLI mock nhận diện) → worker P4b gắn cờ.
   - `pricing_boundary`: 2 span giống hệt nhau đặt trước/sau `2026-10-01` → chứng minh giá động (Q2 đắt hơn Q3).
-- Trước khi ghi span mới: **hỏi circuit breaker** (`budget_alert.is_open(workspace)`); nếu đang mở → span có `status.code: "CIRCUIT_OPEN"`, dừng trace.
+- Trước khi ghi span mới: **hỏi circuit breaker** (kiểm tra `circuit_breaker_open` trực tiếp từ collection `budgets`); nếu đang mở → span có `status.code: "CIRCUIT_OPEN"`, dừng trace.
 - Mọi span ghi với `evaluations.status: "pending"` để worker pickup.
+- **Các quyết định kiến trúc đã chốt (D1–D10):**
+  - **D1 (Không cross-import):** Simulator đọc cờ `circuit_breaker_open` trực tiếp từ `db.budgets` trước khi dựng trace, không import chéo `budget_alert`. Nếu mở → sinh 1 root span `CIRCUIT_OPEN` và trace `circuit_open`.
+  - **D2 (Ngưỡng breaker theo config):** Sử dụng `config.CIRCUIT_BREAKER_MAX_SPANS`, không hardcode 50.
+  - **D3 (Cấu trúc ca agent_loop):** Đúng 60 span (1 root AGENT + 59 LLM con). Spans #1–#50 mang `status.code: "OK"`, spans #51–#60 mang `status.code: "CIRCUIT_OPEN"` với toàn bộ token count = 0, duration = 0. Trace mang `status: "circuit_open"`.
+  - **D4 (Đánh dấu ảo giác):** Đúng 5 span trong 5 trace hallucination có `io.metadata.expected_hallucination: true` với nội dung mâu thuẫn input context. Toàn bộ span LLM khác mang `false`.
+  - **D5 (Ca pricing_boundary cố định):** 2 trace `pricing_boundary`, mỗi trace 1 root AGENT + 1 span LLM với usage C1 cố định (input 2100 / cache_read 1536 / output 420, cache_write = reasoning = 0), đặt tại 2026-09-30 23:00Z (kỳ Q2) và 2026-10-01 01:00Z (kỳ Q3) — nằm đúng 2 bên biên `effective_to = 2026-10-01`; span sau biên sẽ ra đúng 0.00753 USD ở P3.
+  - **D6 (Khởi tạo chi phí 0):** Traces khởi tạo với `total_cost_usd: 0.0` và `total_tokens` đều bằng 0 (để `cost_engine` dùng `$inc`). Mọi span khởi tạo `cost_usd: None`.
+  - **D7 (Workspace mặc định):** `DEFAULT_WORKSPACE = "ws_banking"` — khớp `budgets.workspace_id` của seed P1, để breaker/batch đọc đúng 1 budget.
+  - **D8 (Tỷ lệ trace mix):** `generate(N)` chứa 1 `agent_loop`, 5 `hallucination`, 2 `pricing_boundary` (giữ mốc thời gian cố định), phần còn lại chia `normal`/`cached` theo rng. Xáo trộn thứ tự trace bằng seed rng. Nếu N < 8 raise `ValueError`.
+  - **D9 (Phân bố số bước normal/cached):** trace `normal`/`cached` có 2–6 child steps với trọng số [0.50, 0.30, 0.12, 0.06, 0.02] (mean ~2.8); loại mỗi bước lấy theo trọng số LLM 0.60 / RETRIEVER 0.20 / TOOL 0.20, ép tối thiểu 1 span LLM.
+  - **D10 (Định danh tất định & Idempotent):** Batch dùng prefix `tr_sim_{i:04d}` và `sp_sim_{i:04d}_{j:02d}`, xóa sạch prefix `tr_sim_` / `sp_sim_` trước khi bulk insert. `gen_trace` đơn lẻ dùng prefix `tr_live_{index:04d}` và `sp_live_{index:04d}_{j:02d}` theo số lượng trace live hiện có. Không dùng `uuid4` hay `datetime.now()`.
 
 ### 5.5. `cost_engine.py` — công thức 4.1–4.4 (Phát)
 ```python
@@ -275,7 +287,7 @@ def check_burn_rate(workspace: str, window_s: int = 60) -> bool
 
 Test (`test_budget_alert.py`): nạp 2.60 → 1 cảnh báo (50%); nạp tiếp tới 4.10 → đúng 1 cảnh báo 80%; tới 5.20 → 1 cảnh báo 100%; nạp thêm nữa → **không** cảnh báo mới (đếm `alerts` = 3).
 
-**5.6.2. Circuit breaker:** trong `charge`, nếu trace hiện tại đã ≥ `CIRCUIT_BREAKER_MAX_SPANS` span → `trip("span_count_exceeded")`. Simulator ở ca `agent_loop` sẽ bị chặn tại span thứ 51 → trace kết thúc với `status: "circuit_open"`, tổng span = 60 (50 OK + 10 CIRCUIT_OPEN tùy chọn — chọn 1 cách, ghi rõ README).
+**5.6.2. Circuit breaker:** trong `charge`, nếu trace hiện tại đã ≥ `CIRCUIT_BREAKER_MAX_SPANS` span → `trip("span_count_exceeded")`. Simulator ở ca `agent_loop` sẽ bị chặn tại span thứ 51 → trace kết thúc với `status: "circuit_open"`, tổng span = 60 (50 OK + 10 CIRCUIT_OPEN, các span CIRCUIT_OPEN có usage 0 tokens và chi phí 0 USD).
 
 **5.6.3. Worker đánh giá — change streams (Phát):**
 
@@ -398,7 +410,7 @@ Ràng buộc bắt buộc tại các "mối nối":
 
 ## 8. Quy ước Git & nhịp làm việc nhóm
 
-- Nhánh: `main` (ổn định, luôn chạy được) + nhánh tính năng `feat/<phase>-<module>` (VD `feat/p3-cost-engine`), merge qua PR/peer-review nhanh trong nhóm.
+- Nhánh: `main` (ổn định, luôn chạy được) ← `dev` ← nhánh tính năng `feat/<phase>-<module>` (VD `feat/p3-cost-engine`). Nhánh `feat/*` mở PR vào `dev`; `dev` merge vào `main` tại mỗi tag tuần (`w1…w4`).
 - Commit: conventional — `feat(cost): pricing lookup theo cua so thoi gian`, `fix(worker): khong lap canh bao`.
 - Mỗi cuối tuần (thứ Tư): tag `w1`, `w2`, `w3`, `w4` mốc demo cho GVHD.
 - `results/` mẫu của lần chạy tốt commit vào repo (báo cáo trích dẫn nguồn này).
@@ -409,7 +421,7 @@ Ràng buộc bắt buộc tại các "mối nối":
 
 - [x] **P0** — repo + MongoDB replica set + config (W1)
 - [ ] **P1** — 4 collections + validator + seed giá/budget/trace tĩnh (W2)
-- [ ] **P2** — simulator 200 traces + 3 ca đặc biệt (W2)
+- [ ] **P2** — simulator 200 traces + 4 ca đặc biệt (W2)
 - [ ] **P2b** — collector OpenCode ingest 1 session thật (W2)
 - [ ] **P3** — cost engine + 4 unit test (trong đó case 0.00753) (W2)
 - [ ] **P4a** — budget 3 tầng + circuit breaker + test (W3)

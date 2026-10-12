@@ -161,8 +161,9 @@ traceleaf/
 │   ├── 03_seed.js               # model_pricing 2 kỳ + budget 5 USD + trace tĩnh (P1)
 │   └── 02_indexes.js            # compound + partial + TTL (P5)
 ├── src/
+│   ├── __init__.py              # package marker (P2)
 │   ├── config.py                # đọc .env, hằng số ngưỡng (ĐÃ CÓ)
-│   ├── simulator.py             # sinh trace/span + 3 ca đặc biệt (P2)
+│   ├── simulator.py             # sinh trace/span + 4 ca đặc biệt (P2)
 │   ├── opencode_collector.py    # thu session thật từ OpenCode server (P2b)
 │   ├── cost_engine.py           # công thức 4.1-4.4 (P3)
 │   ├── budget_alert.py          # 3 tầng cảnh báo + circuit breaker (P4a)
@@ -177,7 +178,7 @@ traceleaf/
 └── docs/                        # nghiên cứu, kế hoạch, đề cương
 ```
 
-> Trạng thái hiện tại (W1): đã có `config.py` + `.env` + docs kế hoạch. Các module triển khai theo roadmap bên dưới.
+> Trạng thái hiện tại (W1): đã có `config.py` + `.env` + docs kế hoạch. P2 (simulator) code xong, chờ P1 để nghiệm thu trên MongoDB thật. Các module còn lại triển khai theo roadmap bên dưới.
 
 
 **Vì sao tách `traces` / `spans`?** Một phiên agent dài có hàng trăm span — nhét chung sẽ chạm giới hạn **16MB BSON**.
@@ -361,7 +362,7 @@ P0 moi truong -> P1 schema+seed -> P2 simulator --> P3 cost engine --+
 | **Trương Hoàng Phước Vinh** | Mô phỏng & cảnh báo | Simulator + budget 3 tầng + breaker + sơ đồ kiến trúc |
 | **Nguyễn Văn Quân** | Nghiên cứu nền, hiệu năng & minh chứng | Đặc tả + data dictionary + chương 1 · Index + `$percentile` + explain + chương 6 · chương 7 + `results/` + slide + checklist nộp |
 
-Quy ước Git: nhánh `feat/<phase>-<module>` → `main` (luôn chạy được) · commit conventional · tag `w1…w4` mỗi tuần.
+Quy ước Git: nhánh `feat/<phase>-<module>` → PR vào `dev` → `dev` merge vào `main` tại mỗi tag tuần (`w1…w4`); `main` luôn chạy được · commit conventional.
 
 ---
 
@@ -381,7 +382,7 @@ Tham khảo: [OTel GenAI](https://opentelemetry.io/docs/specs/semconv/gen-ai/) �
 ## 📄 Giấy phép & đóng góp
 
 - **License:** MIT — dùng tự do cho học tập/nghiên cứu, ghi nguồn TraceLeaf.
-- **Đóng góp:** mở issue / PR theo nhánh `feat/*`; mọi số liệu mới phải kèm script tái tạo trong `results/`.
+- **Đóng góp:** mở issue / PR theo nhánh `feat/*` vào `dev`; mọi số liệu mới phải kèm script tái tạo trong `results/`.
 
 ---
 
