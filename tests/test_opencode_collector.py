@@ -21,13 +21,17 @@ def _load():
 
 
 class FakeColl:
-    """Fake collection: replace_one upsert theo _id, dem theo filter don gian."""
+    """Fake collection: replace_one/bulk_write upsert theo _id, dem theo filter don gian."""
 
     def __init__(self):
         self.docs: dict[str, dict] = {}
 
     def replace_one(self, filt, doc, upsert=False):
         self.docs[filt["_id"]] = doc
+
+    def bulk_write(self, ops, ordered=False):
+        for op in ops:
+            self.replace_one(op._filter, op._doc, upsert=True)
 
     def count_documents(self, filt):
         return sum(1 for d in self.docs.values() if _match(d, filt))
@@ -106,11 +110,12 @@ def test_usage_mapping_and_reported_cost(fakedb, apimock):
     span = fakedb.spans.find_one({"_id": "oc_msg_12e233f64001N404zCkt8xJDB0"})
     assert span is not None
     # tokens that: input 286 / output 372 / reasoning 90 / cache.read 166784
-    # cache_read > input -> clamp ve input theo bat bien §6
+    # OpenCode v2 input KHONG gom cache.read -> map input = 286 + 166784
+    # de giu tong token tinh phi that, van thoa cache_read <= input (§6)
     assert span["usage"] == {
-        "input_tokens": 286,
+        "input_tokens": 167070,
         "output_tokens": 372,
-        "cache_read_tokens": 286,
+        "cache_read_tokens": 166784,
         "cache_write_tokens": 0,
         "reasoning_tokens": 90,
     }
@@ -128,8 +133,12 @@ def test_tool_parent_and_error(fakedb, apimock):
     tool = tools[0]
     assert tool["_id"].startswith("oc_msg_12e232afc001TrI0LFYeYzQqJR_call_")
     assert tool["operation_name"] == "execute_tool"
+    assert tool["status"]["code"] == "OK"  # fixture: state.status = completed
     parent = fakedb.spans.find_one({"_id": tool["parent_span_id"]})
     assert parent is not None and parent["span_kind"] == "LLM"
+    # has_error tren trace phai gan tu span ERROR (fixture nay khong loi -> False)
+    trace = fakedb.traces.find_one({"_id": trace_id})
+    assert trace["has_error"] is False
 
 
 def test_idempotent_collect_twice(fakedb, apimock):
@@ -144,3 +153,33 @@ def test_no_session_raises(fakedb, monkeypatch):
     monkeypatch.setattr(oc, "_get_json", lambda *a, **k: {"data": []})
     with pytest.raises(RuntimeError):
         oc.collect("http://x", None)
+
+
+def test_cursor_pagination(fakedb, monkeypatch):
+    """Loop cursor.next: 2 trang -> ghep du message, khong lap, khong lap vo han."""
+    session, messages = _load()
+    half = len(messages) // 2
+    calls: list[dict | None] = []
+
+    def fake_get_json(base_url, path, params=None):
+        if path == "/api/session":
+            return {"data": [session]}
+        if path.endswith("/message"):
+            params = params or {}
+            calls.append(params.get("cursor"))
+            if params.get("cursor") is None:
+                return {"data": messages[:half], "cursor": {"next": "cur_page_2"}}
+            return {"data": messages[half:], "cursor": {}}
+        if path.startswith("/api/session/"):
+            return {"data": session}
+        raise AssertionError(f"unexpected path {path}")
+
+    monkeypatch.setattr(oc, "_get_json", fake_get_json)
+    trace_ids = oc.collect("http://x", session["id"])
+    # dung 2 lan goi, trang 2 co cursor=cur_page_2
+    assert calls == [None, "cur_page_2"]
+    n_llm = sum(1 for m in messages if m.get("type") == "assistant")
+    n_tool = sum(1 for m in messages for p in (m.get("content") or []) if p.get("type") == "tool")
+    assert fakedb.spans.count_documents({"trace_id": trace_ids[0]}) == n_llm + n_tool
+    ids = [d["_id"] for d in fakedb.spans.docs.values()]
+    assert len(ids) == len(set(ids))  # khong trung _id

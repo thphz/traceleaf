@@ -71,7 +71,7 @@
 - [x] **B2.2 — Thiết kế collections (15–17/10, xong 12/10).** Đặc tả 4 collections theo §4.1 (mục 4 file này): `traces`, `spans`, `model_pricing`, `budgets`. Viết script `01_collections.js` dùng `db.createCollection` + `$jsonSchema` validator; script `03_seed.js` nạp bảng giá gpt-4o (mẫu: uncached 2.50 / cache_read 1.25 / cache_write 2.50 / output 10.00 / reasoning 10.00 USD per 1M token, có `effective_from/to`) và một trace mẫu dạng banking agent.
 - [ ] **B2.3 — Module tính chi phí `cost_engine.py` (17–19/10).** Cài đặt công thức 4.1–4.4 (đặc tả §4.2 file này), gồm: tra giá theo cửa sổ thời gian `effective_from ≤ t < effective_to` + khớp `model_pattern`; tính chi phí span; cộng dồn về trace (`$inc total_cost_usd`). Viết unit test với case kiểm chứng ở §4.2.
 - [ ] **B2.4 — Chạy thử ghi span + tính chi phí (19–20/10).** Simulator sinh 100–200 spans (có cache hit/miss, có reasoning tokens); kiểm tra tổng chi phí trace khớp tổng các span.
-- [ ] **B2.4b — Collector OpenCode thật (18–19/10).** Cài OpenCode + chạy `opencode serve` (REST `127.0.0.1:4096`, đặc tả OpenAPI tại `/doc`); viết `opencode_collector.py` kéo `GET /session/:id/message` và ánh xạ: session → trace, message assistant → span LLM (usage từ tokens input/output/cacheRead/cacheWrite), tool part → span TOOL; lưu cả chi phí OpenCode tự báo để đối chiếu với cost_engine.
+- [ ] **B2.4b — Collector OpenCode thật (18–19/10).** Cài OpenCode + chạy `opencode serve` (REST `127.0.0.1:4096`, API v2 prefix `/api/*`, đặc tả đối chiếu tại §2.4 Kế hoạch triển khai); viết `opencode_collector.py` kéo `GET /api/session/:id/message` (phân trang `cursor.next`) và ánh xạ: session → trace, message assistant → span LLM (usage từ tokens `input/output/reasoning` + `cache.read/write`; `input_tokens = input + cache.read` vì OpenCode không gộp cache vào input), tool part → span TOOL; lưu cả chi phí OpenCode tự báo để đối chiếu với cost_engine.
 - [ ] **B2.5 — Viết bản thảo chương 4 (20–21/10).** Sao chép lược đồ JSON, bảng giá, công thức vào báo cáo; công thức dùng trình diễn toán thật (OMML), đánh số (4.1)–(4.4).
 
 **Sản phẩm cuối tuần 2:** Lược đồ JSON hoàn chỉnh + module tính chi phí minh họa (theo Bảng 5 đề cương); collector OpenCode ingest được 1 session thật; bản thảo chương 4.
@@ -234,7 +234,7 @@ db.spans.createIndex(                                                // TTL 14 n
 | Python | 3.12 (có sẵn trên máy) | `pip install pymongo` |
 | Git | bất kỳ | quản lý mã nguồn nhóm |
 | (Tùy chọn) Docker Desktop | nếu muốn mô phỏng Kafka | **không bắt buộc** — dùng Change Streams là đủ |
-| OpenCode | bản mới | agent coding mã nguồn mở = **nguồn telemetry thật**; chạy `opencode serve` (mặc định `127.0.0.1:4096`, đặc tả OpenAPI tại `/doc`) |
+| OpenCode | v2.0.26 (pin) | agent coding mã nguồn mở = **nguồn telemetry thật**; chạy `opencode serve` (mặc định `127.0.0.1:4096`, API v2 prefix `/api/*` — chi tiết §2.4 Kế hoạch triển khai) |
 
 ### 5.2. Cấu trúc thư mục đề xuất
 
@@ -333,7 +333,7 @@ Nguyên tắc làm việc: mỗi tuần mỗi người nộp phần việc trư�
 | API LLM-judge tốn phí/không có key | Judge path không chạy | Mock judge trả điểm + văn bản lập luận; nêu rõ trong báo cáo đây là mô phỏng |
 | Trễ nội dung báo cáo tuần 4 dồn | Chất lượng bản in | Viết bản thảo song song ngay từng tuần (đã bố trí mục 2); tuần 4 chỉ hoàn thiện + chương 6 |
 | Thành viên kẹt việc đột xuất | Việc dồn 1 người | Mỗi module có người hiểu phụ (cặp review theo mục 7) |
-| OpenCode đổi API / server không chạy được trên máy | Mất nguồn dữ liệu thật | Pin phiên bản + đối chiếu OpenAPI `/doc`; fallback hoàn toàn về simulator (đã có sẵn) |
+| OpenCode đổi API / server không chạy được trên máy | Mất nguồn dữ liệu thật | Pin v2.0.26 + đối chiếu endpoint `/api/*` thật (đã ghi §2.4 Kế hoạch triển khai); fallback hoàn toàn về simulator (đã có sẵn) |
 
 ---
 

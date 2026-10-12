@@ -329,6 +329,8 @@ python -m src.opencode_collector --session <id>
 - **Idempotent:** span `_id = "oc_" + messageID/partID` — chạy lại không nhân đôi.
 - **Đối chiếu cost:** cost OpenCode lưu vào `io.metadata.opencode_reported_cost`; chênh lệch chỉ đến từ bảng giá.
 - **NLI chấm nội dung thật** qua change streams như thường lệ.
+- **Semantics tokens:** OpenCode v2 báo `input` **không** gồm `cache.read` (khác convention OTel) → collector ghi `input_tokens = input + cache.read`: giữ đúng tổng token tính phí khi đối chiếu cost, vẫn thỏa bất biến `cache_read ≤ input_tokens`.
+- **Biến tùy chọn khi runtime** (ngoài 8 biến `.env`): `OPENCODE_BASE_URL` (mặc định `http://127.0.0.1:4096`), `OPENCODE_SERVER_USERNAME`/`OPENCODE_SERVER_PASSWORD` (HTTP basic auth khi mở server ra ngoài máy cục bộ).
 
 > OpenCode v2 đổi shape message (phẳng, không còn `{info, parts}`) + prefix `/api/*` — collector viết theo API v2.0.26 đã đối chiếu thật. Fallback luôn sẵn: simulator.
 

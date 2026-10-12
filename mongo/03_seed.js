@@ -19,7 +19,8 @@
       unit: "USD_PER_1M_TOKENS",
       rates: { uncached_input: 2.50, cache_read_input: 1.25, cache_write_input: 2.50,
                standard_output: 10.00, reasoning_output: 10.00 } },
-    // P2b: gia cong bo z.ai cho glm-5.3-flash (docs.z.ai pricing, USD/1M):
+    // P2b: gia cong bo z.ai cho glm-5.3-flash (tra ngay 12/10/2026,
+    // https://docs.z.ai/guides/overview/pricing — USD/1M):
     // input 0.15, cached 0.03, output 0.50; cache_write = uncached (API khong tach),
     // reasoning = output (tinh nhu output). effective_from = ngay tra gia.
     { _id: "price_zai_glm53flash_202610", provider: "zai",

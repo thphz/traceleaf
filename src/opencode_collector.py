@@ -15,6 +15,10 @@ API that da doi chieu (OpenCode v2.0.26, prefix /api):
 - tool-call nam trong content[] cua assistant: {type tool, id call_*,
   name, state{status,input,output,error}, time{created,ran,completed}}
 - Auth: HTTP Basic user "opencode" + OPENCODE_SERVER_PASSWORD (neu serve dat).
+
+Luu y semantics tokens: input cua OpenCode KHONG gom cache.read —
+collector map input_tokens = input + cache.read (giu tong that + thoa
+bat bien cache_read <= input_tokens §6).
 """
 
 from __future__ import annotations
@@ -66,6 +70,9 @@ def _get_json(base_url: str, path: str, params: dict[str, Any] | None = None) ->
             return json.loads(resp.read().decode())
     except urllib.error.HTTPError as exc:
         raise RuntimeError(f"GET {path} -> HTTP {exc.code}") from exc
+    except urllib.error.URLError as exc:
+        # Server down/restart giua demo live — watch() phai song sot chu khong crash
+        raise RuntimeError(f"GET {path} -> loi ket noi: {exc.reason}") from exc
 
 
 def _unwrap_list(payload: Any) -> list[dict[str, Any]]:
@@ -94,7 +101,8 @@ def _get_messages(base_url: str, session_id: str, limit: int = 200) -> list[dict
     """Loop cursor next den het trang (API tra {data, cursor})."""
     messages: list[dict[str, Any]] = []
     cursor: str | None = None
-    seen: set[str] = set()
+    seen_ids: set[str] = set()
+    seen_cursors: set[str] = set()
     while True:
         params: dict[str, Any] = {"limit": limit}
         if cursor:
@@ -103,12 +111,13 @@ def _get_messages(base_url: str, session_id: str, limit: int = 200) -> list[dict
         batch = _unwrap_list(payload)
         for msg in batch:
             mid = msg.get("id", "")
-            if mid and mid not in seen:
-                seen.add(mid)
+            if mid and mid not in seen_ids:
+                seen_ids.add(mid)
                 messages.append(msg)
         nxt = payload.get("cursor", {}).get("next") if isinstance(payload, dict) else None
-        if not nxt or nxt in seen:
+        if not nxt or nxt in seen_cursors:
             break
+        seen_cursors.add(nxt)
         cursor = nxt
     # Sap xep theo time.created de user truoc assistant dung thu tu hoi thoai
     messages.sort(key=lambda m: m.get("time", {}).get("created", 0))
@@ -131,12 +140,19 @@ def _as_int(value: Any) -> int:
 
 
 def _map_usage(tokens: dict[str, Any]) -> dict[str, int]:
-    """tokens v2 {input,output,reasoning,cache{read,write}} -> usage 5 int."""
+    """tokens v2 {input,output,reasoning,cache{read,write}} -> usage 5 int.
+
+    OpenCode v2 bao input KHONG gom cache.read (khac convention OTel ma
+    schema dung), nen input_tokens = input + cache.read de (a) giu dung
+    tong token tinh phi khi doi chieu cost voi OpenCode, (b) van thoa bat
+    bien §6 cache_read la tap con cua input.
+    """
     cache = tokens.get("cache", {}) if isinstance(tokens, dict) else {}
+    cache_read = _as_int(cache.get("read", 0))
     usage = {
-        "input_tokens": _as_int(tokens.get("input", 0)),
+        "input_tokens": _as_int(tokens.get("input", 0)) + cache_read,
         "output_tokens": _as_int(tokens.get("output", 0)),
-        "cache_read_tokens": _as_int(cache.get("read", 0)),
+        "cache_read_tokens": cache_read,
         "cache_write_tokens": _as_int(cache.get("write", 0)),
         "reasoning_tokens": _as_int(tokens.get("reasoning", 0)),
     }
@@ -294,7 +310,7 @@ def _build_trace(
         "root_span_id": first_llm or trace_id,
         "total_tokens": {"input": 0, "output": 0, "cache_read": 0, "cache_write": 0, "reasoning": 0},
         "total_cost_usd": 0.0,
-        "has_error": False,
+        "has_error": any(s["status"]["code"] == "ERROR" for s in spans),
         "has_hallucination": False,
         "tags": list(TAGS),
         "created_at": start_time,
@@ -326,8 +342,9 @@ def collect(base_url: str, session_id: str | None = None) -> list[str]:
 
     DB.traces.replace_one({"_id": trace_id}, trace, upsert=True)
     if spans:
-        for span in spans:
-            DB.spans.replace_one({"_id": span["_id"]}, span, upsert=True)
+        # Ghi hang loat theo quy uoc §10.2 — idempotent nho _id oc_*
+        ops = [pymongo.ReplaceOne({"_id": s["_id"]}, s, upsert=True) for s in spans]
+        DB.spans.bulk_write(ops, ordered=False)
     return [trace_id]
 
 
