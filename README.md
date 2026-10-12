@@ -180,7 +180,7 @@ traceleaf/
 └── docs/                        # nghiên cứu, kế hoạch, đề cương
 ```
 
-> Trạng thái hiện tại (W2): P1 xong; P2b xong (`opencode_collector.py`, OpenCode v2.0.26, `model_pricing.countDocuments() = 3`, live 155 spans tag `opencode`). P2 simulator đã chạy chéo trên MongoDB thật. Các module còn lại triển khai theo roadmap bên dưới.
+> Trạng thái hiện tại (W2): P1 xong; P2b xong (`opencode_collector.py`, OpenCode v2.0.26, `model_pricing.countDocuments() = 3`, live 155 spans tag `opencode`). P2 xong (`--traces 200` trên MongoDB thật: 803 spans, ca `agent_loop` đúng 60 span, deterministic). Các module còn lại triển khai theo roadmap bên dưới.
 
 
 **Vì sao tách `traces` / `spans`?** Một phiên agent dài có hàng trăm span — nhét chung sẽ chạm giới hạn **16MB BSON**.

@@ -46,7 +46,7 @@ mongosh "$MONGO_URI" mongo/00_reset.js     # reset DB (thứ tự: 00 → 01 →
 
 - ✅ **P0 hoàn thành** — `src/config.py`, `.env`, `.env.example`, khung thư mục.
 - ✅ **P1 hoàn thành (12/10)** — `mongo/00_reset.js`, `01_collections.js` (4 collections + validator strict), `03_seed.js` (giá 2 kỳ + budget 5 USD + trace banking tĩnh); nghiệm thu: pricing = 2, negative test validator 6/6, chạy lại 2 lần không nhân đôi.
-- 🔶 **P2 (simulator)** — code xong; đã chạy chéo trên MongoDB thật (`--traces 50`: 51 traces/236 spans, ca `agent_loop` đúng 60 span = 50 OK + 10 CIRCUIT_OPEN) — còn nghiệm thu đủ `--traces 200` theo §8.
+- ✅ **P2 hoàn thành (12/10)** — `src/simulator.py`; nghiệm thu trên MongoDB thật (validator strict P1): `--traces 200` → 200 traces / 803 spans, ca `agent_loop` đúng 60 span (50 OK + 10 CIRCUIT_OPEN), 0 span `cache_read > input`, chạy lại không nhân đôi và cùng hash (deterministic).
 - ✅ **P2b hoàn thành (12/10)** — `src/opencode_collector.py` (OpenCode v2.0.26, API `/api/*`, message phẳng + cursor) + test mocked 5/5 + seed giá `glm-5.3-flash` (pricing = 3); nghiệm thu live: 1 session thật → 155 spans (66 LLM + 89 TOOL), tag `opencode`, chạy lại không nhân đôi.
 - ⬜ P3–P6 chưa code. `pipelines/`, `results/` đang **rỗng là đúng kế hoạch** — đừng xóa vì tưởng rác. `tests/` đã có `test_opencode_collector.py` (P2b).
 - Docs đã audit 07/10/2026; tồn đọng duy nhất còn lại: đề cương docx/pdf mục 7.1 ghi "sáu tuần, 13/10–23/11/2026" — user sửa tay trước khi nộp (xem ghi chú cuối §10 Kế hoạch chi tiết).
