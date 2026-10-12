@@ -8,3 +8,8 @@ results/*.json
 .zcode/
 .zcodeignore
 docs/worker-report/
+
+# cau hinh agent ca nhan (agentmemory MCP)
+.env.agentmemory
+.mcp.json
+.agents/
