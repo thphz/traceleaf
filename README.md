@@ -175,12 +175,12 @@ traceleaf/
 │   ├── test_opencode_collector.py # 5 case mapping + idempotency (P2b, ĐÃ CÓ)
 │   ├── fixtures/                # snapshot API v2 thật (session + messages)
 │   ├── test_cost_engine.py      # 4 case (P3)
-│   └── test_budget_alert.py     # ngưỡng 50/80/100 không lặp (P4a)
+│   └── test_budget_alert.py     # ngưỡng 50/80/100 không lặp + breaker (P4a, ĐÃ CÓ)
 ├── results/                     # kết quả chạy phục vụ báo cáo (P5-P6)
 └── docs/                        # nghiên cứu, kế hoạch, đề cương
 ```
 
-> Trạng thái hiện tại (W2): P1 xong; P2b xong (`opencode_collector.py`, OpenCode v2.0.26, `model_pricing.countDocuments() = 3`, live 155 spans tag `opencode`). P2 xong (`--traces 200` trên MongoDB thật: 803 spans, ca `agent_loop` đúng 60 span, deterministic). Các module còn lại triển khai theo roadmap bên dưới.
+> Trạng thái hiện tại (W2–W3): P1 xong; P2b xong (`opencode_collector.py`, OpenCode v2.0.26, `model_pricing.countDocuments() = 3`, live 155 spans tag `opencode`). P2 xong (`--traces 200` trên MongoDB thật: 803 spans, ca `agent_loop` đúng 60 span, deterministic). P4a xong (`src/budget_alert.py` + 7 tests B1–B7 pass trên MongoDB thật, 3 mốc cảnh báo không lặp, circuit breaker ngắt theo span count và burn rate, xong 13/10; nối cost_engine chờ P3). Các module còn lại triển khai theo roadmap bên dưới.
 
 
 **Vì sao tách `traces` / `spans`?** Một phiên agent dài có hàng trăm span — nhét chung sẽ chạm giới hạn **16MB BSON**.
@@ -351,7 +351,7 @@ P0 moi truong -> P1 schema+seed -> P2 simulator --> P3 cost engine --+
 | P2 Simulator | W2 16-18/10 | Vinh | `spans ~ 600-900`, loop đúng 60 span |
 | P2b Collector | W2 18-19/10 | Phát | span khớp message + tool part |
 | P3 Cost engine | W2 18-20/10 | Phát | `pytest` pass, case 0.00753 |
-| P4a Budget | W3 22-24/10 | Vinh | log đúng 3 mốc, không lặp |
+| P4a Budget | W3 22-24/10 | Vinh | log đúng 3 mốc, không lặp (xong 13/10) |
 | P4b Eval worker | W3 | Phát | pending → completed trong < 2s |
 | P5 Index + pipeline | W4 | Quân | bảng P50/P95/P99 + explain |
 | P6 Demo + duyệt | W4 04/11 | Phát | PASS 3 lần liên tiếp |
