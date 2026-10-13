@@ -84,7 +84,7 @@ traceleaf/
 ├── mongo/
 │   ├── 00_reset.js              # drop database (Phase 1)
 │   ├── 01_collections.js        # createCollection + $jsonSchema (Phase 1)
-│   ├── 03_seed.js               # model_pricing (2 kỳ giá) + budgets + trace tĩnh (Phase 1)
+│   ├── 03_seed.js               # model_pricing (2 kỳ giá + glm-5.3-flash từ P2b) + budgets + trace tĩnh (Phase 1)
 │   └── 02_indexes.js            # compound + partial + TTL  (Phase 5 — tạo sau để còn so sánh explain)
 ├── src/
 │   ├── __init__.py              # package marker (Phase 2)
@@ -98,6 +98,8 @@ traceleaf/
 │   ├── model_report.js          # $percentile theo mô hình (Phase 5)
 │   └── trace_tree.js            # tái lập cây trace (Phase 5)
 ├── tests/
+│   ├── test_opencode_collector.py  # 6 case mapping + idempotency + cursor (Phase 2b, ĐÃ CÓ)
+│   ├── fixtures/                   # snapshot API v2 thật session + messages (Phase 2b, ĐÃ CÓ)
 │   ├── test_cost_engine.py      (Phase 3)
 │   └── test_budget_alert.py     (Phase 4)
 ├── run_demo.py                  # orchestrator end-to-end (Phase 6)
@@ -116,7 +118,7 @@ P0 môi trường → P1 schema+seed → P2 simulator ──→ P3 cost engine �
 | Phase | Tuần | PIC | Nội dung | Nghiệm thu (lệnh → kết quả) |
 | :--- | :--- | :--- | :--- | :--- |
 | **P0** Môi trường & khung repo | W1 (08–09/10) | **Phát** | Mục 2 + `config.py` + `.env.example` + cấu trúc thư mục | `python -c "from src.config import MONGO_URI; print(MONGO_URI)"` in URI |
-| **P1** Collections + seed | W2 (15–16/10) | **Phát** | `00_reset.js`, `01_collections.js` (4 collections + validator), `03_seed.js` (bảng giá 2 kỳ, budget 5 USD, 1 trace banking tĩnh) | `mongosh mongodb://localhost:27017/traceleaf?replicaSet=rs0 mongo/00_reset.js` rồi `01`, `03` → `db.model_pricing.countDocuments()` = 2 |
+| **P1** Collections + seed | W2 (15–16/10) | **Phát** | `00_reset.js`, `01_collections.js` (4 collections + validator), `03_seed.js` (bảng giá 2 kỳ, budget 5 USD, 1 trace banking tĩnh) | `mongosh mongodb://localhost:27017/traceleaf?replicaSet=rs0 mongo/00_reset.js` rồi `01`, `03` → `db.model_pricing.countDocuments()` = 2 (thời điểm P1; sau P2b = 3) |
 | **P2** Simulator | W2 (16–18/10) | Vinh | `simulator.py`: sinh ~200 traces/spans, 4 ca đặc biệt, ghi DB | `python -m src.simulator --traces 200` → `db.spans.countDocuments()` ≈ 600–900; ca loop có đúng 60 span |
 | **P2b** OpenCode collector | W2 (18–19/10) | **Phát** | `opencode_collector.py`: kéo session thật từ server OpenCode (`127.0.0.1:4096`), ánh xạ session → trace, message assistant → span LLM, tool part → span TOOL (mục 5.10) | chạy 1 session thật → số span khớp số message assistant + tool part; span có tag `opencode` |
 | **P3** Cost engine | W2 (18–20/10) | **Phát** | `cost_engine.py` + `test_cost_engine.py` (case 0.00753) | `pytest tests/test_cost_engine.py` pass; `python -m src.cost_engine --trace <id>` cập nhật `total_cost_usd` |
@@ -203,6 +205,8 @@ db.model_pricing.insertMany([
              standard_output: 10.00, reasoning_output: 10.00 } }
 ]);
 ```
+
+> P2b bổ sung dòng giá thứ 3 cho model OpenCode đang dùng (`glm-5.3-flash`, yêu cầu ở mục 5.10) — sau P2b `model_pricing.countDocuments() = 3`.
 
 - **Budget:** `{ workspace_id: "ws_banking", budget_limit_usd: 5.0, current_spend_usd: 0, triggered: [], circuit_breaker_open: false }`
 - **1 trace tĩnh + 2 spans** theo JSON mẫu chương 4 file nghiên cứu (banking agent, portfolio 889), trừ `workspace_id` dùng `"ws_banking"` để khớp budget seed ở dòng trên (JSON mẫu trong file nghiên cứu giữ nguyên `"ws_enterprise_banking"` vì là nguồn lý thuyết) — dùng làm fixture cho test.

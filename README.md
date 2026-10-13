@@ -172,7 +172,7 @@ traceleaf/
 │   ├── model_report.js          # $percentile theo model (P5)
 │   └── trace_tree.js            # tái lập cây trace (P5)
 ├── tests/
-│   ├── test_opencode_collector.py # 5 case mapping + idempotency (P2b, ĐÃ CÓ)
+│   ├── test_opencode_collector.py # 6 case mapping + idempotency + cursor (P2b, ĐÃ CÓ)
 │   ├── fixtures/                # snapshot API v2 thật (session + messages)
 │   ├── test_cost_engine.py      # 4 case (P3)
 │   └── test_budget_alert.py     # ngưỡng 50/80/100 không lặp + breaker (P4a, ĐÃ CÓ)
@@ -235,7 +235,7 @@ python -c "from src.config import MONGO_URI; print(MONGO_URI)"
 mongosh "$MONGO_URI" mongo/00_reset.js
 mongosh "$MONGO_URI" mongo/01_collections.js
 mongosh "$MONGO_URI" mongo/03_seed.js
-mongosh --quiet --eval "db.model_pricing.countDocuments()"   # kỳ vọng: 2
+mongosh --quiet --eval "db.model_pricing.countDocuments()"   # kỳ vọng: 3 (2 kỳ gpt-4o + 1 glm-5.3-flash)
 ```
 
 ---
@@ -249,7 +249,7 @@ python run_demo.py --step 3   # chạy riêng bước 3 để debug
 
 | Bước | Việc làm | Kỳ vọng |
 |---|---|---|
-| 1 | `reset` + `init` + `seed` | 4 collections + 2 dòng giá + budget 5 USD |
+| 1 | `reset` + `init` + `seed` | 4 collections + 3 dòng giá + budget 5 USD |
 | 2 | Worker + `simulator.generate(200)` | ~600-900 spans; ca loop đúng 60 span |
 | 3 | `cost_engine` duyệt span | In 5 trace đắt nhất; SUM span = trace total |
 | 4 | Budget timeline 50/80/100 | 3 alerts, mỗi mốc đúng 1 lần |
