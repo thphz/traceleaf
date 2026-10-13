@@ -266,7 +266,7 @@ traceleaf/
 │   ├── test_opencode_collector.py  # 6 case ánh xạ + idempotency + cursor (P2b, ĐÃ CÓ)
 │   ├── fixtures/                   # snapshot API v2 thật (P2b, ĐÃ CÓ)
 │   ├── test_cost_engine.py      # 4 case công thức (C1 = 0.00753)
-│   └── test_budget_alert.py     # ngưỡng 50/80/100 không lặp
+│   └── test_budget_alert.py     # ngưỡng 50/80/100 không lặp (P4a, ĐÃ CÓ)
 ├── run_demo.py                  # orchestrator end-to-end
 └── results/                     # kết quả chạy (bảng, explain) đưa vào báo cáo
 ```
@@ -315,9 +315,9 @@ Nguyên tắc làm việc: mỗi tuần mỗi người nộp phần việc trư�
 
 **Chương trình (C):**
 - [ ] cost_engine đạt case kiểm chứng §4.2; đổi bảng giá theo thời gian cho kết quả khác.
-- [ ] budget_alert bắn đúng 3 mốc, không lặp; circuit breaker hoạt động ở ca lặp vô hạn.
+- [x] budget_alert bắn đúng 3 mốc, không lặp; circuit breaker hoạt động ở ca lặp vô hạn. (module + test B1–B7 xong 13/10; nối cost_engine chờ P3)
 - [ ] eval_worker cập nhật span pending → completed và set cờ trace cha, không chặn luồng ghi.
-- [ ] Collector OpenCode ingest session thật: số span khớp số message; chênh lệch chi phí so với số OpenCode tự báo được giải thích (bảng giá).
+- [x] Collector OpenCode ingest session thật: số span khớp số message; chênh lệch chi phí so với số OpenCode tự báo được giải thích (bảng giá). (xong 12/10, OpenCode v2.0.26, 155 spans tag `opencode`)
 
 **Slide & tổng duyệt (D):**
 - [ ] Slide 12–15 trang, có ảnh chụp demo thật.

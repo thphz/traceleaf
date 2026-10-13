@@ -347,7 +347,7 @@ P0 moi truong -> P1 schema+seed -> P2 simulator --> P3 cost engine --+
 | Phase | Tuần | PIC | Nghiệm thu |
 |---|---|---|---|
 | P0 Môi trường | W1 08-09/10 | Phát | `print(MONGO_URI)` in URI |
-| P1 Schema + seed | W2 15-16/10 | Phát | `model_pricing.countDocuments() = 2` |
+| P1 Schema + seed | W2 15-16/10 | Phát | `model_pricing.countDocuments() = 2` (lúc nghiệm thu P1; sau P2b = 3) |
 | P2 Simulator | W2 16-18/10 | Vinh | `spans ~ 600-900`, loop đúng 60 span |
 | P2b Collector | W2 18-19/10 | Phát | span khớp message + tool part |
 | P3 Cost engine | W2 18-20/10 | Phát | `pytest` pass, case 0.00753 |

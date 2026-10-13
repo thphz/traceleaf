@@ -101,7 +101,7 @@ traceleaf/
 │   ├── test_opencode_collector.py  # 6 case mapping + idempotency + cursor (Phase 2b, ĐÃ CÓ)
 │   ├── fixtures/                   # snapshot API v2 thật session + messages (Phase 2b, ĐÃ CÓ)
 │   ├── test_cost_engine.py      (Phase 3)
-│   └── test_budget_alert.py     (Phase 4)
+│   └── test_budget_alert.py     (Phase 4, ĐÃ CÓ)
 ├── run_demo.py                  # orchestrator end-to-end (Phase 6)
 └── results/                     # kết quả chạy phục vụ báo cáo (Phase 5–6)
 ```
