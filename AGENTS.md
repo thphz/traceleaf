@@ -20,6 +20,7 @@ Bản chất là **dự án demo nghiên cứu**: tính tái lập (deterministi
 | `AGENTS.md` (file này) | Luôn đọc đầu tiên — quy tắc làm việc |
 | `README.md` | Cấu trúc repo, cài đặt, kịch bản demo, roadmap, trạng thái |
 | `docs/ke-hoach-trien-khai-code.md` | **Spec kỹ thuật khi viết code** — 6 phase, đặc tả từng module (§5), hợp đồng dữ liệu (§6), test plan (§7) |
+| `docs/Huong-dan-chay.md` | Hướng dẫn chạy: cài đặt, demo, dashboard, dùng thật, sự cố thường gặp |
 | `docs/Kế hoạch chi tiết - LLM Observability với MongoDB.md` | Tiến độ 4 tuần, phân công, DoD (§8), đặc tả rút gọn (§4) |
 | `docs/LLM Observability Với MongoDB.md` | Nguồn lý thuyết cho báo cáo — **không phải spec code** |
 | `docs/Quan_B1.1_B1.2_LLM_Observability_MongoDB.md` | Nghiên cứu nền B1.1–B1.2 (Quân): OTel GenAI vs OpenInference, Document vs Time Series, data dictionary — nguồn nghiên cứu, không phải spec code |
