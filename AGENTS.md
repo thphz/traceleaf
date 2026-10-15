@@ -43,7 +43,7 @@ mongosh "$MONGO_URI" mongo/00_reset.js     # reset DB (thứ tự: 00 → 01 →
 
 ## 4. Trạng thái repo (agent xong phase nào cập nhật mục này)
 
-*Lần cuối cập nhật: 15/10/2026 (P4b nghiệm thu + audit docs đồng bộ)*
+*Lần cuối cập nhật: 15/10/2026 (P5 nghiệm thu + audit docs đồng bộ)*
 
 - ✅ **P0 hoàn thành** — `src/config.py`, `.env`, `.env.example`, khung thư mục.
 - ✅ **P1 hoàn thành (12/10)** — `mongo/00_reset.js`, `01_collections.js` (4 collections + validator strict), `03_seed.js` (giá 2 kỳ + budget 5 USD + trace banking tĩnh); nghiệm thu: pricing = 2, negative test validator 6/6, chạy lại 2 lần không nhân đôi.
@@ -52,7 +52,8 @@ mongosh "$MONGO_URI" mongo/00_reset.js     # reset DB (thứ tự: 00 → 01 →
 - ✅ **P4a hoàn thành (13/10)** — `src/budget_alert.py` (3 tầng cảnh báo + circuit breaker + burn rate) + `tests/test_budget_alert.py`; nghiệm thu trên MongoDB thật: pass 7/7 test (B1–B7), chạy lại 2 lần liên tiếp không lỗi, dọn dẹp sạch workspace `ws_test_p4a` (0 leftovers), `ws_banking` nguyên vẹn; hook cost_engine đã nối ở P3 (15/10).
 - ✅ **P3 hoàn thành (15/10)** — `src/cost_engine.py` (lookup pricing theo cửa sổ thời gian + công thức 4.1–4.4 + `apply_span`/`recompute_trace`/CLI) + `tests/test_cost_engine.py`; nghiệm thu trên MongoDB thật: pass 11/11 (C1 = 0.00753, C3 Q2 > Q3, idempotent, hook `charge()`), dọn sạch workspace `ws_test_p3` (0 leftovers), `ws_banking` nguyên vẹn.
 - ✅ **P4b hoàn thành (15/10)** — `src/eval_worker.py` (Change Streams + fallback polling 500ms + NLI mock deterministic + judge mẫu 10%) + `tests/test_eval_worker.py`; nghiệm thu trên MongoDB thật: pass 9/9 (5 unit + 4 integration), live span `pending → completed`, `flag: true` → trace cha `has_hallucination: true`, dọn sạch workspace `ws_test_p4b` (0 leftovers), `ws_banking` nguyên vẹn.
-- ⬜ P5–P6 chưa code. `pipelines/`, `results/` đang **rỗng là đúng kế hoạch** — đừng xóa vì tưởng rác. `tests/` đã có `test_opencode_collector.py` (P2b), `test_budget_alert.py` (P4a), `test_cost_engine.py` (P3) và `test_eval_worker.py` (P4b).
+- ✅ **P5 hoàn thành (15/10)** — `mongo/02_indexes.js` (5 chỉ mục: traces compound, spans trace_id, 2 partial, TTL 14 ngày), `pipelines/model_report.js` (aggregation $percentile approximate t-digest P50/P95/P99 duration + TTFT theo model), `pipelines/trace_tree.js` (tái lập cây trace + ước lượng depth); nghiệm thu: explain before/after chứng minh `totalDocsExamined` giảm rõ rệt (traces 2 → 1; spans 157 → 0, stage SORT → FETCH), kết quả mẫu lưu `results/explain_before.sample.json`, `explain_after.sample.json`, `model_report.sample.json`.
+- ⬜ P6 chưa code (`run_demo.py`).
 - Docs đã audit 07/10/2026; tồn đọng duy nhất còn lại: đề cương docx/pdf mục 7.1 ghi "sáu tuần, 13/10–23/11/2026" — user sửa tay trước khi nộp (xem ghi chú cuối §10 Kế hoạch chi tiết).
 
 ## 5. Nguyên tắc bất di bất dịch (vi phạm một điều là phá demo)

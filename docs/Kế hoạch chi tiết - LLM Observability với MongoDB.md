@@ -103,8 +103,8 @@
 
 **Khối công việc:**
 
-- [ ] **B4.1 — Chiến lược đánh chỉ mục (29–30/10).** Tạo và giải thích: compound `{workspace_id: 1, start_time: -1}` (traces), `{trace_id: 1, start_time: 1}` (spans); 2 partial index (ảo giác + lỗi, xem §4.5); TTL index partial cho môi trường staging (14 ngày). Chạy `explain("executionStats")` trước/sau chỉ mục để đưa số liệu so sánh vào báo cáo.
-- [ ] **B4.2 — Aggregation pipeline phân tích (30–31/10).** Chạy pipeline `$percentile` (§4.5): nhóm theo `model_config.response_model`, tính total_calls, total_cost_usd, token tích lũy, latency P50/P95/P99 và TTFT P50/P95/P99. Xuất kết quả làm bảng minh họa trong chương 6.
+- [x] **B4.1 — Chiến lược đánh chỉ mục (29–30/10, code + explain xong 15/10).** Tạo và giải thích: compound `{workspace_id: 1, start_time: -1}` (traces), `{trace_id: 1, start_time: 1}` (spans); 2 partial index (ảo giác + lỗi, xem §4.5); TTL index partial cho môi trường staging (14 ngày). Chạy `explain("executionStats")` trước/sau chỉ mục để đưa số liệu so sánh vào báo cáo (lưu results/explain_before/after.sample.json).
+- [x] **B4.2 — Aggregation pipeline phân tích (30–31/10, xong 15/10).** Chạy pipeline `$percentile` (§4.5): nhóm theo `model_config.response_model`, tính total_calls, total_cost_usd, token tích lũy, latency P50/P95/P99 và TTFT P50/P95/P99. Xuất kết quả làm bảng minh họa trong chương 6 (lưu results/model_report.sample.json).
 - [ ] **B4.3 — Vòng đời dữ liệu (31/10).** Demo TTL index; phần lưu trữ phân tầng (Atlas Online Archive → S3 Parquet, Data Federation) trình bày lý thuyết kèm chính sách 30/90 ngày — không cần Atlas thật.
 - [ ] **B4.4 — Hoàn thiện báo cáo (31/10 – 03/11).** Hoàn thiện bản thảo chương 6, chương 7 của Quân (cập nhật tiến độ thực tế + kết quả demo); rà soát toàn bộ: công thức 4.1–4.4 đánh số đúng, danh mục bảng, tài liệu tham khảo, định dạng theo template HUIT, xuất PDF kiểm tra phân trang.
 - [ ] **B4.5 — Slide thuyết trình (02–03/11).** 12–15 slide: bối cảnh → kiến trúc → lược đồ → công thức chi phí → pipeline ảo giác + cảnh báo → kết quả aggregation → demo.
@@ -250,7 +250,7 @@ traceleaf/
 ├── mongo/
 │   ├── 00_reset.js              # drop database
 │   ├── 01_collections.js        # createCollection + $jsonSchema
-│   ├── 02_indexes.js            # compound + partial + TTL
+│   ├── 02_indexes.js            # compound + partial + TTL (P5, ĐÃ CÓ)
 │   └── 03_seed.js               # model_pricing + dữ liệu mẫu banking agent
 ├── src/
 │   ├── config.py                # đọc .env, hằng số ngưỡng
@@ -260,8 +260,8 @@ traceleaf/
 │   ├── budget_alert.py          # 3 tầng cảnh báo + circuit breaker
 │   └── eval_worker.py           # worker NLI/judge bất đồng bộ (change streams)
 ├── pipelines/
-│   ├── model_report.js          # aggregation $percentile theo mô hình
-│   └── trace_tree.js            # tái lập cây trace
+│   ├── model_report.js          # aggregation $percentile theo mô hình (P5, ĐÃ CÓ)
+│   └── trace_tree.js            # tái lập cây trace (P5, ĐÃ CÓ)
 ├── tests/
 │   ├── test_opencode_collector.py  # 6 case ánh xạ + idempotency + cursor (P2b, ĐÃ CÓ)
 │   ├── fixtures/                   # snapshot API v2 thật (P2b, ĐÃ CÓ)
@@ -312,7 +312,7 @@ Nguyên tắc làm việc: mỗi tuần mỗi người nộp phần việc trư�
 
 **Lược đồ (B):**
 - [x] 4 collections tạo bằng script, có validator; chạy lại từ đầu (drop → init → seed) không lỗi. (P1 xong 12/10)
-- [ ] Đủ bộ chỉ mục mục 4.5 + pipeline `$percentile` chạy ra kết quả.
+- [x] Đủ bộ chỉ mục mục 4.5 + pipeline `$percentile` chạy ra kết quả. (xong 15/10: 5 chỉ mục, explain before/after chứng minh giảm docs examined, kết quả lưu results/*.sample.json)
 
 **Chương trình (C):**
 - [x] cost_engine đạt case kiểm chứng §4.2; đổi bảng giá theo thời gian cho kết quả khác. (xong 15/10: pass 11/11 trên MongoDB thật)

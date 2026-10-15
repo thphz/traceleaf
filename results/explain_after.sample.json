@@ -1,0 +1,32 @@
+{
+  "generated_at": "2026-10-15T02:30:07.418202+00:00",
+  "note": "ExecutionStats sau khi tao 5 chi muc cua P5 (IXSCAN)",
+  "query_traces_by_workspace": {
+    "filter": {
+      "workspace_id": "ws_opencode",
+      "start_time": ">= 2026-10-01"
+    },
+    "sort": {
+      "start_time": -1
+    },
+    "nReturned": 1,
+    "totalDocsExamined": 1,
+    "executionTimeMillis": 0,
+    "stage": "FETCH",
+    "docsExaminedReduction": 1
+  },
+  "query_spans_hallucination": {
+    "filter": {
+      "evaluations.hallucination.flag": true,
+      "start_time": ">= 2026-10-01"
+    },
+    "sort": {
+      "start_time": -1
+    },
+    "nReturned": 0,
+    "totalDocsExamined": 0,
+    "executionTimeMillis": 0,
+    "stage": "FETCH",
+    "docsExaminedReduction": 157
+  }
+}

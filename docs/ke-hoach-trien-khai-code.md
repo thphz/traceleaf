@@ -85,7 +85,7 @@ traceleaf/
 │   ├── 00_reset.js              # drop database (Phase 1)
 │   ├── 01_collections.js        # createCollection + $jsonSchema (Phase 1)
 │   ├── 03_seed.js               # model_pricing (2 kỳ giá + glm-5.3-flash từ P2b) + budgets + trace tĩnh (Phase 1)
-│   └── 02_indexes.js            # compound + partial + TTL  (Phase 5 — tạo sau để còn so sánh explain)
+│   └── 02_indexes.js            # compound + partial + TTL (Phase 5, ĐÃ CÓ)
 ├── src/
 │   ├── __init__.py              # package marker (Phase 2)
 │   ├── config.py                # đọc .env, hằng số ngưỡng (Phase 0)
@@ -95,8 +95,8 @@ traceleaf/
 │   ├── budget_alert.py          # 3 tầng cảnh báo + circuit breaker (Phase 4)
 │   └── eval_worker.py           # worker NLI/judge bất đồng bộ (Phase 4)
 ├── pipelines/
-│   ├── model_report.js          # $percentile theo mô hình (Phase 5)
-│   └── trace_tree.js            # tái lập cây trace (Phase 5)
+│   ├── model_report.js          # $percentile theo mô hình (Phase 5, ĐÃ CÓ)
+│   └── trace_tree.js            # tái lập cây trace (Phase 5, ĐÃ CÓ)
 ├── tests/
 │   ├── test_opencode_collector.py  # 6 case mapping + idempotency + cursor (Phase 2b, ĐÃ CÓ)
 │   ├── fixtures/                   # snapshot API v2 thật session + messages (Phase 2b, ĐÃ CÓ)
@@ -439,7 +439,7 @@ Ràng buộc bắt buộc tại các "mối nối":
 - [x] **P3** — cost engine + 4 unit test (trong đó case 0.00753) (W2, xong 15/10: pass 11/11 trên MongoDB thật)
 - [x] **P4a** — budget 3 tầng + circuit breaker + test (W3, xong 13/10)
 - [x] **P4b** — eval worker change streams + fallback polling (W3, xong 15/10: pass 9/9 trên MongoDB thật)
-- [ ] **P5** — indexes + $percentile + bằng chứng explain (W4)
+- [x] **P5** — indexes + $percentile + bằng chứng explain (W4, xong 15/10: explain before/after chứng minh totalDocsExamined giảm rõ, kết quả lưu results/*.sample.json)
 - [ ] **P6** — run_demo + README + tổng duyệt 3 lần PASS (W4)
 
 ---
