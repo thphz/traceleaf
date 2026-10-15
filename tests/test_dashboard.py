@@ -106,3 +106,41 @@ def test_oc_ingest_unreachable_502(client, monkeypatch):
     monkeypatch.setenv("OPENCODE_BASE_URL", "http://127.0.0.1:9")
     r = client.post("/api/oc/ingest", json={"session_id": "ses_missing"})
     assert r.status_code == 502
+
+
+def test_oc_watched_lists_tracked(client, mongo_client):
+    db = mongo_client[config.DB_NAME]
+    db["tracked"].insert_one({"_id": "ses_test_watch_01", "trace_id": "tr_x", "updated": 1})
+    try:
+        d = client.get("/api/oc/watched").get_json()
+        assert d["auto"] is True
+        assert any(t["_id"] == "ses_test_watch_01" for t in d["tracked"])
+    finally:
+        db["tracked"].delete_many({"_id": "ses_test_watch_01"})
+
+
+def test_oc_auto_once_reingests_on_newer_updated(client, mongo_client, monkeypatch):
+    """Watch server-side: updated moi hon -> ingest lai, khong thi thoi."""
+    from datetime import datetime, timezone
+    db = mongo_client[config.DB_NAME]
+    calls = []
+
+    def fake_list(base):
+        return [{"id": "ses_test_watch_02", "time": {"updated": 200}}]
+
+    def fake_ingest(sid):
+        calls.append(sid)
+        return {"trace_id": "tr_test_watch_02"}
+
+    monkeypatch.setattr(dash.oc_collector, "_list_sessions", fake_list)
+    monkeypatch.setattr(dash, "_ingest_session", fake_ingest)
+    db["tracked"].insert_one({"_id": "ses_test_watch_02", "trace_id": "tr_test_watch_02",
+                              "updated": 100, "at": datetime.now(timezone.utc)})
+    try:
+        out = dash.oc_auto_once()
+        assert out["ingested"] == ["ses_test_watch_02"]
+        assert db["tracked"].find_one({"_id": "ses_test_watch_02"})["updated"] == 200
+        out2 = dash.oc_auto_once()
+        assert out2["ingested"] == [] and calls == ["ses_test_watch_02"]
+    finally:
+        db["tracked"].delete_many({"_id": "ses_test_watch_02"})

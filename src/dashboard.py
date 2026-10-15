@@ -13,6 +13,7 @@ from datetime import datetime, timezone
 import json
 import os
 import sys
+import threading
 import time
 from pathlib import Path
 from typing import Any
@@ -310,9 +311,30 @@ def api_oc_ingest():
     if not session_id:
         return jsonify({"error": "session_id is required"}), 400
     try:
-        trace_ids = oc_collector.collect(_oc_base(), None if session_id == "latest" else session_id)
+        sessions = {s.get("id"): s for s in oc_collector._list_sessions(_oc_base())}
     except Exception as exc:
         return jsonify({"error": str(exc)[:300]}), 502
+    if session_id != "latest" and session_id not in sessions:
+        return jsonify({"error": "session not found on server"}), 404
+    if session_id == "latest":
+        session_id = max(sessions.values(), key=lambda s: (s.get("time") or {}).get("updated", 0))["id"]
+    try:
+        result = _ingest_session(session_id)
+    except Exception as exc:
+        return jsonify({"error": str(exc)[:300]}), 502
+    DB["tracked"].update_one(
+        {"_id": session_id},
+        {"$set": {"trace_id": result["trace_id"],
+                  "updated": (sessions[session_id].get("time") or {}).get("updated", 0),
+                  "at": datetime.now(timezone.utc)}},
+        upsert=True,
+    )
+    return jsonify(_jsonable(result))
+
+
+def _ingest_session(session_id: str) -> dict[str, Any]:
+    """Ingest tron 1 session: collect + budget + cost + worker. Idempotent (upsert)."""
+    trace_ids = oc_collector.collect(_oc_base(), session_id)
     tid = trace_ids[0]
     DB.budgets.update_one(
         {"workspace_id": "ws_opencode"},
@@ -329,27 +351,78 @@ def api_oc_ingest():
                          for s in spans if s.get("span_kind") == "LLM"), 8)
     flags = sum(1 for s in spans if ((s.get("evaluations") or {}).get("hallucination") or {}).get("flag"))
     llm_with_usage = [s for s in spans if s.get("span_kind") == "LLM" and s.get("usage")]
-    priced = sum(1 for s in llm_with_usage if s.get("pricing_id"))
-    unpriced_models = sorted({str((s.get("model_config") or {}).get("response_model"))
-                              for s in llm_with_usage if not s.get("pricing_id")})
-    return jsonify(_jsonable({
+    return {
         "trace_id": tid, "spans": len(spans),
         "llm": sum(1 for s in spans if s.get("span_kind") == "LLM"),
         "tool": sum(1 for s in spans if s.get("span_kind") == "TOOL"),
         "computed_cost_usd": cost["total_cost_usd"],
         "reported_cost_usd": reported,
-        "priced_spans": priced,
-        "unpriced_models": unpriced_models,
+        "priced_spans": sum(1 for s in llm_with_usage if s.get("pricing_id")),
+        "unpriced_models": sorted({str((s.get("model_config") or {}).get("response_model"))
+                                   for s in llm_with_usage if not s.get("pricing_id")}),
         "worker_processed": done,
         "hallucination_flags": flags,
-    }))
+    }
+
+
+@app.get("/api/oc/watched")
+def api_oc_watched():
+    """Danh sach session server dang tu dong theo doi + lan quet cuoi."""
+    docs = list(DB["tracked"].find({}).sort("at", -1))
+    return jsonify({"auto": True, "tracked": _jsonable(docs), "last_sweep": _oc_last_sweep.get("at")})
+
+
+_oc_last_sweep: dict[str, Any] = {}
+
+
+def oc_auto_once() -> dict[str, Any]:
+    """1 vong quet server-side: session da dang ky co updated moi -> ingest lai."""
+    out: dict[str, Any] = {"checked": 0, "ingested": []}
+    try:
+        sessions = {s.get("id"): s for s in oc_collector._list_sessions(_oc_base())}
+    except Exception as exc:
+        return {"error": str(exc)[:200]}
+    for doc in list(DB["tracked"].find({})):
+        sid = doc["_id"]
+        s = sessions.get(sid)
+        if not s:
+            continue
+        out["checked"] += 1
+        upd = (s.get("time") or {}).get("updated", 0)
+        if upd and upd > (doc.get("updated") or 0):
+            try:
+                result = _ingest_session(sid)
+            except Exception:
+                continue
+            DB["tracked"].update_one(
+                {"_id": sid},
+                {"$set": {"updated": upd, "trace_id": result["trace_id"],
+                          "at": datetime.now(timezone.utc)}},
+            )
+            out["ingested"].append(sid)
+    _oc_last_sweep["at"] = datetime.now(timezone.utc).isoformat()
+    return out
+
+
+def oc_watch_loop(interval_s: int = 10) -> None:
+    """Vong nen server-side: tu ingest session da dang ky khi co message moi."""
+    while True:
+        try:
+            oc_auto_once()
+        except Exception:
+            pass
+        time.sleep(interval_s)
 
 
 def main() -> None:
     parser = argparse.ArgumentParser(description="TraceLeaf Dashboard (P7)")
     parser.add_argument("--host", default="127.0.0.1")
     parser.add_argument("--port", type=int, default=5000)
+    parser.add_argument("--watch-interval", type=int, default=10,
+                        help="Chu ky quet session da dang ky (giay, mac dinh: 10)")
     args = parser.parse_args()
+    watcher = threading.Thread(target=oc_watch_loop, kwargs={"interval_s": args.watch_interval}, daemon=True)
+    watcher.start()
     print(f"[dashboard] http://{args.host}:{args.port} (Ctrl+C de dung)")
     app.run(host=args.host, port=args.port, threaded=True)
 

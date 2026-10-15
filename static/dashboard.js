@@ -170,32 +170,22 @@ async function loadLive() {
 let _ocSig = "";
 function renderOcSessions(rows) {
   window._ocRows = rows;
-  const sig = rows.map((s) => s.id + ":" + s.updated).join("|");
+  const sig = rows.map((s) => s.id + ":" + s.updated + ":" + s.tracked).join("|");
   if (sig === _ocSig && $("ocSessions").dataset.rendered) return;
   _ocSig = sig;
   $("ocSessions").dataset.rendered = "1";
   $("ocSessions").innerHTML = `<table><thead><tr><th>Session</th><th>Tiêu đề</th><th>Model</th><th class="n">Cost</th><th>Cập nhật</th><th></th></tr></thead><tbody>` +
-    rows.map((s) => `<tr><td class="mono">${String(s.id).slice(0, 18)}…</td><td>${(s.title || "").slice(0, 50)}</td><td class="mono">${s.model || ""}</td><td class="n num">${s.cost == null ? "-" : Number(s.cost).toFixed(5)}</td><td>${s.updated ? new Date(s.updated).toLocaleString("vi-VN") : "-"}</td><td>${ocTracked[s.id] ? pill("đang theo dõi", "info") : (s.tracked ? pill("đã theo dõi", "info") : `<button class="btn primary" data-track="${s.id}">Theo dõi</button>`)}</td></tr>`).join("") + `</tbody></table>`;
+    rows.map((s) => `<tr><td class="mono">${String(s.id).slice(0, 18)}…</td><td>${(s.title || "").slice(0, 50)}</td><td class="mono">${s.model || ""}</td><td class="n num">${s.cost == null ? "-" : Number(s.cost).toFixed(5)}</td><td>${s.updated ? new Date(s.updated).toLocaleString("vi-VN") : "-"}</td><td>${s.tracked ? pill("đang theo dõi", "info") : `<button class="btn primary" data-track="${s.id}">Theo dõi</button>`}</td></tr>`).join("") + `</tbody></table>`;
   document.querySelectorAll("#ocSessions [data-track]").forEach((b) => b.addEventListener("click", () => trackSession(b.dataset.track)));
 }
-let ocTracked = {};
-try { ocTracked = JSON.parse(localStorage.getItem("tl-tracked") || "{}"); } catch { ocTracked = {}; }
-function saveTracked() { try { localStorage.setItem("tl-tracked", JSON.stringify(ocTracked)); } catch {} }
 function syncNote(t) { const el = $("ocSync"); if (el) el.textContent = t; }
-async function trackSession(id, quiet) {
-  if (!quiet) $("ocResult").innerHTML = `<div class="empty">Đang ingest + chấm ${id}…</div>`;
+async function trackSession(id) {
+  $("ocResult").innerHTML = `<div class="empty">Đang ingest + chấm ${id}…</div>`;
   const r = await fetch("/api/oc/ingest", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ session_id: id }) });
   const d = await r.json();
-  if (!r.ok) {
-    if (!quiet) $("ocResult").innerHTML = `<div class="empty">Lỗi: ${d.error}</div>`;
-    else syncNote("ingest lỗi: " + d.error);
-    return;
-  }
-  const rows = window._ocRows || [];
-  const row = rows.find((s) => s.id === id);
-  ocTracked[id] = { trace_id: d.trace_id, updated: row ? row.updated : Date.now() };
-  saveTracked();
+  if (!r.ok) { $("ocResult").innerHTML = `<div class="empty">Lỗi: ${d.error}</div>`; return; }
   renderTrackResult(d);
+  loadLive();
 }
 function renderTrackResult(d) {
   $("ocResult").innerHTML = `<div class="card"><h3 class="mono">${d.trace_id}</h3>
@@ -207,26 +197,16 @@ function renderTrackResult(d) {
 }
 loadOverview(); connectSSE();
 setInterval(() => { if (document.querySelector("#page-overview").classList.contains("active")) loadOverview(); }, 10000);
-// Tu dong ingest lai session dang theo doi khi co message moi (so sanh updated)
+// Server tu ingest session da dang ky khi co message moi;
+// client chi lam moi bang + hien trang thai quet (khong phu thuoc localStorage)
 setInterval(async () => {
   if (!document.querySelector("#page-live").classList.contains("active")) return;
-  if ($("ocAuto") && !$("ocAuto").checked) { syncNote("tự động cập nhật: tắt"); return; }
-  const ids = Object.keys(ocTracked);
-  if (!ids.length) { syncNote("chưa theo dõi session nào — nhấn Theo dõi"); return; }
-  let rows;
-  try { rows = await (await fetch("/api/oc/sessions")).json(); }
-  catch { syncNote("lỗi nối server OpenCode — kiểm tra opencode serve + password"); return; }
-  if (rows.error) { syncNote("lỗi: " + rows.error); return; }
-  renderOcSessions(rows);
-  let dirty = false;
-  for (const s of rows) {
-    const t = ocTracked[s.id];
-    if (t && s.updated && s.updated > t.updated) {
-      syncNote("phát hiện message mới, đang ingest " + String(s.id).slice(0, 12) + "…");
-      await trackSession(s.id, true);
-      dirty = true;
-      break;
-    }
-  }
-  if (!dirty) syncNote("đồng bộ xong " + new Date().toLocaleTimeString("vi-VN") + " — không có gì mới");
+  if ($("ocAuto") && !$("ocAuto").checked) { syncNote("tự động làm mới: tắt"); return; }
+  try {
+    const rows = await (await fetch("/api/oc/sessions")).json();
+    if (!rows.error) renderOcSessions(rows);
+    const w = await (await fetch("/api/oc/watched")).json();
+    const n = (w.tracked || []).length;
+    syncNote(n ? `server đang theo dõi ${n} session · quét cuối ${w.last_sweep ? new Date(w.last_sweep).toLocaleTimeString("vi-VN") : "—"}` : "chưa theo dõi session nào — nhấn Theo dõi");
+  } catch { syncNote("lỗi nối backend — kiểm tra dashboard server"); }
 }, 10000);
