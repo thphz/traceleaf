@@ -253,7 +253,7 @@ def test_b7_atomicity_concurrent_charges(clean_workspace):
 def test_b8_semantic_loop_early_breaker_with_jev(clean_workspace, monkeypatch):
     """B8: kiem tra TypeSafe Jev-1.14 phat hien loop vo han va kich hoat early breaker."""
     db = clean_workspace
-    trace_id = f"{TEST_TRACE_PREFIX}loop"
+    trace_id = "tr_live_jev_loop"
 
     # Chen 10 spans lap de kich hoat dieu kien kiem tra Jev
     spans = [
@@ -296,3 +296,22 @@ def test_b8_semantic_loop_early_breaker_with_jev(clean_workspace, monkeypatch):
     alert = db.alerts.find_one({"workspace_id": TEST_WS, "reason": "semantic_loop_detected"})
     assert alert is not None
     assert alert["level"] == "CIRCUIT_BREAKER"
+
+
+def test_b9_skip_jev_semantic_loop_for_sim_and_test_traces(clean_workspace, monkeypatch):
+    """B9: kiem tra tr_sim_ va tr_test_ tra False va khong tao request HTTP nao."""
+    monkeypatch.setenv("OPENROUTER_API_KEY", "sk-or-test-mock-key")
+
+    http_call_count = 0
+
+    def fake_urlopen(req, *args, **kwargs):
+        nonlocal http_call_count
+        http_call_count += 1
+        raise AssertionError("HTTP request khong duoc phep goi voi trace simulated hoac test")
+
+    monkeypatch.setattr(budget_alert.urllib.request, "urlopen", fake_urlopen)
+
+    # Kiem tra ca hai tien to tr_sim_ va tr_test_
+    assert budget_alert.check_semantic_loop_with_jev("tr_sim_0001") is False
+    assert budget_alert.check_semantic_loop_with_jev("tr_test_p4a_loop") is False
+    assert http_call_count == 0

@@ -109,6 +109,9 @@ def check_semantic_loop_with_jev(trace_id: str) -> bool:
     Dung primitive choice cua TypeSafe de danh gia:
     ['progressing', 'stuck_loop'] voi chi phi $0.042/1M input, $0 output.
     """
+    # Du lieu mo phong hoac test tuan thu tinh tat dinh (AGENTS.md §5 & §6), bo qua goi API ngoai
+    if trace_id.startswith("tr_sim_") or trace_id.startswith("tr_test_"):
+        return False
     api_key = os.getenv("OPENROUTER_API_KEY")
     if not api_key:
         return False
