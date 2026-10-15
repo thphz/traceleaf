@@ -101,6 +101,7 @@ traceleaf/
 │   ├── test_opencode_collector.py  # 6 case mapping + idempotency + cursor (Phase 2b, ĐÃ CÓ)
 │   ├── fixtures/                   # snapshot API v2 thật session + messages (Phase 2b, ĐÃ CÓ)
 │   ├── test_cost_engine.py      (Phase 3, ĐÃ CÓ)
+│   ├── test_eval_worker.py      (Phase 4b, ĐÃ CÓ)
 │   └── test_budget_alert.py     (Phase 4, ĐÃ CÓ)
 ├── run_demo.py                  # orchestrator end-to-end (Phase 6)
 └── results/                     # kết quả chạy phục vụ báo cáo (Phase 5–6)
@@ -437,7 +438,7 @@ Ràng buộc bắt buộc tại các "mối nối":
 - [x] **P2b** — collector OpenCode ingest 1 session thật (W2, xong 12/10, OpenCode v2.0.26)
 - [x] **P3** — cost engine + 4 unit test (trong đó case 0.00753) (W2, xong 15/10: pass 11/11 trên MongoDB thật)
 - [x] **P4a** — budget 3 tầng + circuit breaker + test (W3, xong 13/10)
-- [ ] **P4b** — eval worker change streams + fallback polling (W3)
+- [x] **P4b** — eval worker change streams + fallback polling (W3, xong 15/10: pass 9/9 trên MongoDB thật)
 - [ ] **P5** — indexes + $percentile + bằng chứng explain (W4)
 - [ ] **P6** — run_demo + README + tổng duyệt 3 lần PASS (W4)
 

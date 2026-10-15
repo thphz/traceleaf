@@ -87,7 +87,7 @@
 **Khối công việc:**
 
 - [ ] **B3.1 — Cơ chế cảnh báo ngân sách 3 tầng (22–24/10).** (module + test xong 13/10; hook cost_engine đã nối và pass live trên `ws_test_p3` 15/10, demo liên hoàn full chờ P6). Cài đặt theo đặc tả §4.3: (1) `$inc` nguyên tử `current_spend_usd` sau mỗi span hoàn tất tính chi phí; (2) kiểm tra ngưỡng 50% / 80% / 100% ngân sách → ghi sự kiện cảnh báo (mock webhook/Slack: in log hoặc ghi collection `alerts`); (3) burn-rate anomaly + circuit breaker — đếm span/trace, nếu vượt ngưỡng (ví dụ > 50 span/trace hoặc tốc độ chi tiêu > X USD/phút) thì chặn simulated provider.
-- [ ] **B3.2 — Pipeline đánh giá bất đồng bộ (24–26/10).** Cài đặt theo đặc tả §4.4: span ghi với `evaluations.status = "pending"`; worker tiêu thụ sự kiện (dùng **MongoDB Change Streams** thay Kafka trong phạm vi đồ án — xem §4.4); NLI kiểm tra "100% lưu lượng" (dùng mô hình chấm điểm mô phỏng hoặc cross-encoder nhẹ chạy CPU); LLM-judge lấy mẫu 10%; khi phát hiện ảo giác → `$set` cờ trên span **và** `has_hallucination: true` trên trace cha. NLI/judge chấm trên **nội dung thật** (text phản hồi của mô hình trong session OpenCode do collector B2.4b thu về).
+- [x] **B3.2 — Pipeline đánh giá bất đồng bộ (24–26/10, xong 15/10).** Cài đặt theo đặc tả §4.4: span ghi với `evaluations.status = "pending"`; worker tiêu thụ sự kiện (dùng **MongoDB Change Streams** thay Kafka trong phạm vi đồ án — xem §4.4); NLI kiểm tra "100% lưu lượng" (dùng mô hình chấm điểm mô phỏng hoặc cross-encoder nhẹ chạy CPU); LLM-judge lấy mẫu 10%; khi phát hiện ảo giác → `$set` cờ trên span **và** `has_hallucination: true` trên trace cha. NLI/judge chấm trên **nội dung thật** (text phản hồi của mô hình trong session OpenCode do collector B2.4b thu về).
 - [ ] **B3.3 — Sơ đồ kiến trúc tổng quan (26–27/10).** Vẽ/dùng ảnh kiến trúc 4 làn: AI app → OTel/OpenInference collector → MongoDB (+hàng đợi) → worker đánh giá/cảnh báo chi phí → dashboard + S3 lifecycle. Chèn vào báo cáo (nếu chèn hình phải bổ sung lại trang DANH MỤC HÌNH).
 - [ ] **B3.4 — Viết bản thảo chương 5 (27–28/10).** Gồm bảng so sánh NLI vs LLM-as-a-Judge (Bảng 4), mô tả pipeline sự kiện và 3 tầng cảnh báo.
 
@@ -266,6 +266,7 @@ traceleaf/
 │   ├── test_opencode_collector.py  # 6 case ánh xạ + idempotency + cursor (P2b, ĐÃ CÓ)
 │   ├── fixtures/                   # snapshot API v2 thật (P2b, ĐÃ CÓ)
 │   ├── test_cost_engine.py      # 4 case công thức (C1 = 0.00753) (P3, ĐÃ CÓ)
+│   ├── test_eval_worker.py        # NLI deterministic + live pending→completed (P4b, ĐÃ CÓ)
 │   └── test_budget_alert.py     # ngưỡng 50/80/100 không lặp (P4a, ĐÃ CÓ)
 ├── run_demo.py                  # orchestrator end-to-end
 └── results/                     # kết quả chạy (bảng, explain) đưa vào báo cáo
@@ -316,7 +317,7 @@ Nguyên tắc làm việc: mỗi tuần mỗi người nộp phần việc trư�
 **Chương trình (C):**
 - [x] cost_engine đạt case kiểm chứng §4.2; đổi bảng giá theo thời gian cho kết quả khác. (xong 15/10: pass 11/11 trên MongoDB thật)
 - [x] budget_alert bắn đúng 3 mốc, không lặp; circuit breaker hoạt động ở ca lặp vô hạn. (module + test B1–B7 xong 13/10; nối cost_engine chờ P3)
-- [ ] eval_worker cập nhật span pending → completed và set cờ trace cha, không chặn luồng ghi.
+- [x] eval_worker cập nhật span pending → completed và set cờ trace cha, không chặn luồng ghi. (xong 15/10: pass 9/9 trên MongoDB thật)
 - [x] Collector OpenCode ingest session thật: số span khớp số message; chênh lệch chi phí so với số OpenCode tự báo được giải thích (bảng giá). (xong 12/10, OpenCode v2.0.26, 155 spans tag `opencode`)
 
 **Slide & tổng duyệt (D):**
