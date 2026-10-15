@@ -122,7 +122,45 @@ def test_unit_judge_rationale_contents():
         "status": {"code": "OK"},
     }
     rationale_norm = ew.judge(norm_span, seed=42)
-    assert "aligned" in rationale_norm or "No hallucination" in rationale_norm
+    assert "aligned" in rationale_norm
+
+
+def test_unit_evaluate_with_jev_mocked(monkeypatch):
+    """Kiem tra tich hop TypeSafe Jev-1.14 khi co API key va response JSON hop le."""
+    monkeypatch.setenv("OPENROUTER_API_KEY", "sk-or-test-mock-key")
+
+    class FakeResponse:
+        def __enter__(self):
+            return self
+
+        def __exit__(self, exc_type, exc_val, exc_tb):
+            pass
+
+        def read(self):
+            # Jev primitive noul tra ve { "answers": { "is_hallucination": { "noul": 0.15 } } }
+            return b'{"answers":{"is_hallucination":{"type":"noul","noul":0.15}}}'
+
+    def fake_urlopen(req, timeout=3.5):
+        assert "openrouter.ai/api/alpha/decisions" in req.full_url
+        assert "typesafe/jev-1.14" in req.data.decode("utf-8")
+        return FakeResponse()
+
+    monkeypatch.setattr(ew.urllib.request, "urlopen", fake_urlopen)
+
+    span = {
+        "_id": "sp_jev_test_01",
+        "io": {
+            "input": {"messages": [{"role": "user", "content": "What is Python?"}]},
+            "output": {"content": "Python is a programming language."},
+        },
+    }
+
+    res = ew.evaluate_with_jev(span)
+    assert res is not None
+    assert res["model"] == "typesafe/jev-1.14"
+    assert res["score"] == 0.15
+    assert res["flag"] is False
+    assert res["evaluator_type"] == "typesafe_system_one"
 
     err_span = {
         "_id": "sp_unit_j_03",

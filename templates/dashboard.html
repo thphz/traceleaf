@@ -1,83 +1,680 @@
 <!DOCTYPE html>
 <html lang="vi">
 <head>
-<meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
-<title>TraceLeaf Dashboard</title>
-<link rel="stylesheet" href="/static/dashboard.css">
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>TraceLeaf Dashboard — LLM Observability</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500;600&family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="/static/dashboard.css?v=8">
+  <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.7/dist/chart.umd.min.js"></script>
+  <script src="https://unpkg.com/lucide@latest"></script>
 </head>
 <body>
-<div class="layout">
+<div class="app-layout">
+  <!-- Sidebar Navigation -->
   <aside class="sidebar">
-    <div class="brand">🍃 TraceLeaf<small>LLM Observability</small></div>
+    <div class="brand">
+      <div class="brand-icon">🍃</div>
+      <div class="brand-text">
+        <span class="brand-title">TraceLeaf</span>
+        <span class="brand-subtitle">LLM Observability</span>
+      </div>
+    </div>
+
     <nav class="nav" id="nav">
-      <button data-page="overview" class="active">◈ <span>Tổng quan</span></button>
-      <button data-page="traces">☰ <span>Traces</span></button>
-      <button data-page="hal">⚑ <span>Ảo giác</span></button>
-      <button data-page="budget">◉ <span>Ngân sách</span></button>
-      <button data-page="pricing">₫ <span>Bảng giá</span></button>
-      <button data-page="live">● <span>Trực tiếp</span></button>
+      <button data-page="overview" class="active" title="Tổng quan hệ thống">
+        <i data-lucide="layout-dashboard" class="nav-icon"></i>
+        <span>Tổng quan</span>
+      </button>
+
+      <button data-page="traces" title="Truy vết Traces & Spans">
+        <i data-lucide="git-branch" class="nav-icon"></i>
+        <span>Traces</span>
+      </button>
+
+      <button data-page="hal" title="Hàng đợi kiểm duyệt ảo giác">
+        <i data-lucide="shield-alert" class="nav-icon"></i>
+        <span>Ảo giác</span>
+        <span class="nav-badge" id="halBadge" style="display:none">0</span>
+      </button>
+
+      <button data-page="budget" title="Ngân sách & Circuit Breaker">
+        <i data-lucide="wallet" class="nav-icon"></i>
+        <span>Ngân sách</span>
+        <span class="nav-badge danger" id="breakerBadge" style="display:none">OPEN</span>
+      </button>
+
+      <button data-page="pricing" title="Bảng giá & Mô phỏng chi phí">
+        <i data-lucide="tags" class="nav-icon"></i>
+        <span>Bảng giá</span>
+      </button>
+
+      <button data-page="nosql" title="Tối ưu hóa MongoDB & Nền tảng NoSQL">
+        <i data-lucide="database" class="nav-icon"></i>
+        <span>Tối ưu NoSQL</span>
+      </button>
+
+      <button data-page="live" title="Phiên tương tác trực tiếp OpenCode">
+        <i data-lucide="radio" class="nav-icon"></i>
+        <span>Trực tiếp</span>
+        <span class="live-pulse-dot" id="liveNavDot"></span>
+      </button>
     </nav>
+
     <div class="side-foot">
-      <div class="live" id="live"><i></i><span>realtime: ngắt</span></div>
-      <button class="btn" id="theme">Chế độ tối</button>
+      <div class="live-status-pill" id="live">
+        <i class="status-indicator"></i>
+        <span class="status-text">realtime: kết nối…</span>
+      </div>
+      <button class="btn btn-outline btn-sm theme-btn" id="theme" title="Chuyển đổi giao diện Sáng / Tối">
+        <i data-lucide="moon" class="btn-icon" id="themeIcon"></i>
+        <span>Chế độ tối</span>
+      </button>
     </div>
   </aside>
-  <main>
-    <section class="page active" id="page-overview">
-      <h1>Tổng quan</h1>
-      <p class="sub">Trạng thái hệ thống theo thời gian thực từ MongoDB.</p>
-      <div class="grid" id="kpis"></div>
-      <h2>Ngân sách ws_banking</h2>
-      <div class="card"><div id="budgetBox"></div></div>
-      <h2>5 trace đắt nhất</h2>
-      <div id="topBox"></div>
-      <h2>Cảnh báo mới nhất</h2>
-      <div id="alertsBox"></div>
-    </section>
-    <section class="page" id="page-traces">
-      <h1>Traces</h1>
-      <p class="sub">Nhấn vào dòng để mở cây trace và chi tiết span.</p>
-      <div class="toolbar">
-        <input id="fWorkspace" placeholder="workspace_id (vd ws_banking)">
-        <input id="fTag" placeholder="tag (vd agent_loop)">
-        <select id="fStatus"><option value="">mọi status</option><option>success</option><option>circuit_open</option></select>
-        <button class="btn primary" id="fGo">Lọc</button>
+
+  <!-- Main View Area -->
+  <div class="main-wrapper">
+    <!-- Top Global Header -->
+    <header class="top-header">
+      <div class="header-left">
+        <div class="breadcrumb" id="breadcrumb">
+          <span class="crumb-root">TraceLeaf</span>
+          <span class="crumb-sep">/</span>
+          <span class="crumb-current" id="crumbCurrent">Tổng quan</span>
+        </div>
       </div>
-      <div id="traceBox"></div>
-    </section>
-    <section class="page" id="page-hal">
-      <h1>Hàng đợi ảo giác</h1>
-      <p class="sub">Span bị worker gắn cờ — xác nhận hoặc bác bỏ kết quả.</p>
-      <div id="halBox"></div>
-    </section>
-    <section class="page" id="page-budget">
-      <h1>Ngân sách &amp; cảnh báo</h1>
-      <p class="sub">3 tầng 50/80/100 + circuit breaker. Thao tác ghi cần xác nhận.</p>
-      <div id="budgetPage"></div>
-      <h2>Timeline cảnh báo</h2>
-      <div id="alertsPage"></div>
-    </section>
-    <section class="page" id="page-pricing">
-      <h1>Bảng giá</h1>
-      <p class="sub">Giá theo kênh và cửa sổ hiệu lực + máy tính thử case C1.</p>
-      <div id="pricingBox"></div>
-      <h2>Máy tính thử (C1: input 2100 / cache_read 1536 / output 420)</h2>
-      <div class="card"><div id="calcBox"></div></div>
-    </section>
-    <section class="page" id="page-live">
-      <h1>Phiên trực tiếp</h1>
-      <p class="sub">Bắt đúng session OpenCode đang chạy (qua <span class="mono">opencode serve</span>) → ingest → tính cost → worker chấm → hiển thị.</p>
-      <div class="card"><div id="ocStatus"></div></div>
-      <h2>Sessions trên server</h2>
-      <div class="toolbar"><label><input type="checkbox" id="ocAuto" checked> Tự động cập nhật session đang theo dõi (10s)</label><span id="ocSync" class="sub"></span></div>
-      <div id="ocSessions"></div>
-      <h2>Kết quả theo dõi</h2>
-      <div id="ocResult"><div class="empty">Chưa theo dõi session nào.</div></div>
-    </section>
-  </main>
+      <div class="header-right">
+        <div class="header-stat">
+          <span class="stat-label">Workspace:</span>
+          <span class="badge badge-neutral" id="currentWsBadge">ws_banking</span>
+        </div>
+        <div class="header-stat">
+          <span class="stat-label">Cache Tiết kiệm:</span>
+          <span class="badge badge-success" id="cacheSavingsBadge">0%</span>
+        </div>
+        <div class="header-stat">
+          <span class="stat-label">Breaker:</span>
+          <span class="badge badge-success" id="headerBreakerBadge">BÌNH THƯỜNG</span>
+        </div>
+      </div>
+    </header>
+
+    <main class="content-container">
+      <!-- 1. OVERVIEW PAGE -->
+      <section class="page active" id="page-overview">
+        <div class="page-title-bar">
+          <div>
+            <h1 class="page-title">Tổng quan hệ thống</h1>
+            <p class="page-desc">Giám sát hiệu năng, độ trễ và chi phí suy luận LLM theo thời gian thực từ MongoDB.</p>
+          </div>
+          <div class="page-actions">
+            <button class="btn btn-outline btn-sm" id="btnRefreshOverview">
+              <i data-lucide="refresh-cw" class="btn-icon"></i>
+              Làm mới
+            </button>
+          </div>
+        </div>
+
+        <!-- KPI Metric Cards Grid -->
+        <div class="kpi-grid" id="kpis">
+          <!-- Populated by JS -->
+        </div>
+
+        <!-- Analytics Charts Row (Chart.js with fallback) -->
+        <div class="charts-grid">
+          <div class="card chart-card">
+            <div class="card-header">
+              <div class="card-title-group">
+                <h3 class="card-title">Phân vị Độ trễ theo Model (ms)</h3>
+                <span class="card-subtitle">$percentile approximate (P50, P95, P99) &amp; TTFT</span>
+              </div>
+            </div>
+            <div class="chart-body">
+              <div class="chart-canvas-wrap">
+                <canvas id="chartLatency"></canvas>
+              </div>
+              <div id="tableLatencyFallback" class="chart-fallback" style="display:none;"></div>
+            </div>
+          </div>
+
+          <div class="card chart-card">
+            <div class="card-header">
+              <div class="card-title-group">
+                <h3 class="card-title">Cơ cấu Tokens &amp; Tỷ lệ Cache Hit</h3>
+                <span class="card-subtitle">Cache Read Hit vs Uncached Input vs Output Tokens</span>
+              </div>
+            </div>
+            <div class="chart-body">
+              <div class="chart-canvas-wrap">
+                <canvas id="chartTokens"></canvas>
+              </div>
+              <div id="tableTokensFallback" class="chart-fallback" style="display:none;"></div>
+            </div>
+          </div>
+
+          <div class="card chart-card">
+            <div class="card-header">
+              <div class="card-title-group">
+                <h3 class="card-title">Phân bổ Tác vụ Agent (Workload)</h3>
+                <span class="card-subtitle">Tỷ trọng số lượt gọi &amp; Thời gian thực thi (LLM vs Tool)</span>
+              </div>
+            </div>
+            <div class="chart-body">
+              <div class="chart-canvas-wrap">
+                <canvas id="chartWorkload"></canvas>
+              </div>
+              <div id="tableWorkloadFallback" class="chart-fallback" style="display:none;"></div>
+            </div>
+          </div>
+
+          <div class="card chart-card">
+            <div class="card-header">
+              <div class="card-title-group">
+                <h3 class="card-title">Phân bổ Chi phí &amp; Số lượt gọi</h3>
+                <span class="card-subtitle">Chi phí tích lũy theo từng model suy luận</span>
+              </div>
+            </div>
+            <div class="chart-body">
+              <div class="chart-canvas-wrap">
+                <canvas id="chartCost"></canvas>
+              </div>
+              <div id="tableCostFallback" class="chart-fallback" style="display:none;"></div>
+            </div>
+          </div>
+        </div>
+
+        <!-- 2 Columns: Multi-Workspace Budget & System Health -->
+        <div class="two-col-grid mb-4">
+          <div class="card">
+            <div class="card-header">
+              <div class="card-title-group">
+                <h3 class="card-title">Quản trị Ngân sách Đa Workspace</h3>
+                <span class="card-subtitle">Theo dõi hạn mức, chi phí và trạng thái Circuit Breaker</span>
+              </div>
+            </div>
+            <div class="card-content" id="budgetBox">
+              <div class="loading-state">Đang tải trạng thái ngân sách…</div>
+            </div>
+          </div>
+
+          <div class="card">
+            <div class="card-header">
+              <div class="card-title-group">
+                <h3 class="card-title">Chỉ số Tin cậy &amp; Sức khỏe An toàn (Trust &amp; Safety)</h3>
+                <span class="card-subtitle">Đánh giá chất lượng ảo giác NLI &amp; độ an toàn toàn hệ thống</span>
+              </div>
+            </div>
+            <div class="card-content" id="healthBox">
+              <div class="loading-state">Đang tải chỉ số an toàn…</div>
+            </div>
+          </div>
+        </div>
+
+        <!-- Model Aggregate Report Table -->
+        <div class="card mb-4">
+          <div class="card-header">
+            <div class="card-title-group">
+              <h3 class="card-title">Báo cáo Hiệu năng Mô hình (Model Performance Report)</h3>
+              <span class="card-subtitle">Tính toán trực tiếp từ pipeline aggregation $percentile t-digest</span>
+            </div>
+          </div>
+          <div class="table-responsive" id="reportTableBox">
+            <div class="loading-state">Đang tải báo cáo mô hình…</div>
+          </div>
+        </div>
+
+        <!-- 2 Columns: Top Traces & Alerts -->
+        <div class="two-col-grid">
+          <div class="card">
+            <div class="card-header">
+              <div class="card-title-group">
+                <h3 class="card-title">5 Trace Chi phí Cao nhất</h3>
+                <span class="card-subtitle">Nhấn vào dòng để mở chi tiết Waterfall Gantt chart</span>
+              </div>
+            </div>
+            <div class="table-responsive" id="topBox">
+              <div class="loading-state">Đang tải trace…</div>
+            </div>
+          </div>
+
+          <div class="card">
+            <div class="card-header">
+              <div class="card-title-group">
+                <h3 class="card-title">Nhật ký Cảnh báo Gần đây (Alerts Log)</h3>
+                <span class="card-subtitle">Cảnh báo ngưỡng ngân sách và ngắt mạch tự động Circuit Breaker</span>
+              </div>
+            </div>
+            <div class="table-responsive" id="alertsBox">
+              <div class="loading-state">Đang tải cảnh báo…</div>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- 2. TRACES PAGE -->
+      <section class="page" id="page-traces">
+        <div class="page-title-bar">
+          <div>
+            <h1 class="page-title">Truy vết Traces &amp; Spans</h1>
+            <p class="page-desc">Khảo sát luồng thực thi, phân tích độ trễ Gantt và chi tiết I/O từng span.</p>
+          </div>
+        </div>
+
+        <!-- Search & Filter Toolbar -->
+        <div class="filter-panel card">
+          <div class="filter-row">
+            <div class="filter-group">
+              <label for="fWorkspace">Workspace</label>
+              <input id="fWorkspace" class="input" placeholder="Tất cả (vd ws_banking)">
+            </div>
+            <div class="filter-group">
+              <label for="fTag">Thẻ phân loại (Tag)</label>
+              <input id="fTag" class="input" placeholder="Tất cả (vd agent_loop, simulated)">
+            </div>
+            <div class="filter-group">
+              <label for="fStatus">Trạng thái Trace</label>
+              <select id="fStatus" class="select">
+                <option value="">Tất cả trạng thái</option>
+                <option value="success">Thành công (success)</option>
+                <option value="circuit_open">Ngắt mạch (circuit_open)</option>
+              </select>
+            </div>
+            <div class="filter-group filter-actions">
+              <button class="btn btn-primary" id="fGo">
+                <i data-lucide="filter" class="btn-icon"></i>
+                Lọc dữ liệu
+              </button>
+              <button class="btn btn-outline" id="fReset">
+                <i data-lucide="rotate-ccw" class="btn-icon"></i>
+                Đặt lại
+              </button>
+            </div>
+          </div>
+        </div>
+
+        <!-- Traces List Table -->
+        <div class="card mt-4">
+          <div class="card-header">
+            <h3 class="card-title">Danh sách Traces</h3>
+            <span class="card-subtitle">Nhấn vào hàng bất kỳ để mở Waterfall Timeline và Inspector chi tiết</span>
+          </div>
+          <div class="table-responsive" id="traceBox">
+            <div class="loading-state">Đang tải dữ liệu traces…</div>
+          </div>
+        </div>
+      </section>
+
+      <!-- 3. HALLUCINATIONS PAGE -->
+      <section class="page" id="page-hal">
+        <div class="page-title-bar">
+          <div>
+            <h1 class="page-title">Hàng đợi Kiểm duyệt Ảo giác (Hallucination Queue)</h1>
+            <p class="page-desc">Tập hợp các span bị mô hình NLI và LLM-Judge phát hiện và gắn cờ cảnh báo.</p>
+          </div>
+        </div>
+
+        <div class="card mb-4">
+          <div class="card-header filter-tabs-header">
+            <div class="segmented-control" id="halFilterTabs">
+              <button class="segment-btn active" data-filter="all">Tất cả cờ</button>
+              <button class="segment-btn" data-filter="pending">Chờ thẩm định</button>
+              <button class="segment-btn" data-filter="confirmed">Đã xác nhận (Đúng)</button>
+              <button class="segment-btn" data-filter="dismissed">Đã bác bỏ (Sai)</button>
+            </div>
+          </div>
+          <div class="table-responsive" id="halBox">
+            <div class="loading-state">Đang tải danh sách ảo giác…</div>
+          </div>
+        </div>
+      </section>
+
+      <!-- 4. BUDGET PAGE -->
+      <section class="page" id="page-budget">
+        <div class="page-title-bar">
+          <div>
+            <h1 class="page-title">Ngân sách &amp; Quản trị Giới hạn (Guardrails)</h1>
+            <p class="page-desc">Hệ thống giám sát 3 tầng cảnh báo 50% / 80% / 100% cùng cơ chế ngắt mạch Circuit Breaker tự động.</p>
+          </div>
+        </div>
+
+        <div class="budget-cards-grid" id="budgetPage">
+          <div class="loading-state">Đang tải cấu hình ngân sách…</div>
+        </div>
+
+        <div class="card mt-4">
+          <div class="card-header">
+            <h3 class="card-title">Dòng thời gian Cảnh báo (Alerts Audit Log)</h3>
+            <span class="card-subtitle">Ghi nhận mọi sự kiện vượt ngưỡng và kích hoạt Circuit Breaker</span>
+          </div>
+          <div class="table-responsive" id="alertsPage">
+            <div class="loading-state">Đang tải nhật ký…</div>
+          </div>
+        </div>
+      </section>
+
+      <!-- 5. PRICING & SIMULATOR PAGE -->
+      <section class="page" id="page-pricing">
+        <div class="page-title-bar">
+          <div>
+            <h1 class="page-title">Bảng giá &amp; Mô phỏng Chi phí (Cost Simulator)</h1>
+            <p class="page-desc">Quản lý bảng giá định mức theo cửa sổ thời gian (OpenAI, Z.AI, OpenRouter) và kiểm nghiệm công thức tính.</p>
+          </div>
+        </div>
+
+        <div class="card mb-4">
+          <div class="card-header">
+            <h3 class="card-title">Bảng định mức Giá Mô hình (Rate Cards)</h3>
+            <span class="card-subtitle">Chi phí đơn vị USD trên 1.000.000 (1M) tokens</span>
+          </div>
+          <div class="table-responsive" id="pricingBox">
+            <div class="loading-state">Đang tải bảng giá…</div>
+          </div>
+        </div>
+
+        <!-- Interactive Calculator Card -->
+        <div class="card">
+          <div class="card-header">
+            <h3 class="card-title">Máy tính Mô phỏng Chi phí Tương tác (Interactive Cost Playground)</h3>
+            <span class="card-subtitle">Mô phỏng tức thời theo công thức 4.1–4.4 (Non-double-counting cache)</span>
+          </div>
+          <div class="card-content">
+            <div class="calc-grid">
+              <div class="calc-inputs">
+                <div class="form-group">
+                  <label for="calcModelSelect">Chọn Quy tắc Giá (Rate Card)</label>
+                  <select id="calcModelSelect" class="select">
+                    <!-- Populated by JS -->
+                  </select>
+                </div>
+                <div class="form-group">
+                  <label for="calcInputTokens">Tổng Input Tokens</label>
+                  <input type="number" id="calcInputTokens" class="input num" value="2100" min="0">
+                </div>
+                <div class="form-group">
+                  <label for="calcCacheReadTokens">Cache Read Tokens (≤ Input)</label>
+                  <input type="number" id="calcCacheReadTokens" class="input num" value="1536" min="0">
+                </div>
+                <div class="form-group">
+                  <label for="calcOutputTokens">Output Tokens</label>
+                  <input type="number" id="calcOutputTokens" class="input num" value="420" min="0">
+                </div>
+                <div class="calc-presets">
+                  <button class="btn btn-outline btn-sm" id="btnPresetC1">Nạp Case Kiểm định C1 (2100/1536/420)</button>
+                </div>
+              </div>
+
+              <div class="calc-results" id="calcBox">
+                <!-- Populated by JS -->
+              </div>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- 6. LIVE OPENCODE SESSIONS PAGE -->
+      <section class="page" id="page-live">
+        <div class="page-title-bar">
+          <div>
+            <h1 class="page-title">Phiên trực tiếp OpenCode (Live Telemetry)</h1>
+            <p class="page-desc">Thu thập dữ liệu suy luận trực tiếp từ OpenCode server, tính giá cache-aware và gửi sang worker thẩm định.</p>
+          </div>
+        </div>
+
+        <!-- Server Status Card -->
+        <div class="card mb-4" id="ocStatus">
+          <div class="loading-state">Đang kiểm tra kết nối máy chủ OpenCode…</div>
+        </div>
+
+        <!-- Active Sessions Section -->
+        <div class="card mb-4">
+          <div class="card-header">
+            <div class="card-title-group">
+              <h3 class="card-title">Phiên làm việc trên Server (OpenCode Sessions)</h3>
+              <span class="card-subtitle" id="ocSync">Đang chờ quét…</span>
+            </div>
+            <div class="card-actions">
+              <label class="toggle-control">
+                <input type="checkbox" id="ocAuto" checked>
+                <span>Tự động quét (10s)</span>
+              </label>
+              <button class="btn btn-outline btn-sm" id="btnRefreshLive">
+                <i data-lucide="refresh-cw" class="btn-icon"></i>
+                Quét ngay
+              </button>
+            </div>
+          </div>
+          <div class="table-responsive" id="ocSessions">
+            <div class="loading-state">Đang tải danh sách phiên…</div>
+          </div>
+        </div>
+
+        <!-- Ingestion Metrics & Result Card -->
+        <div class="card">
+          <div class="card-header">
+            <h3 class="card-title">Kết quả Phân tích &amp; Đối chiếu Chi phí</h3>
+            <span class="card-subtitle">So sánh chi phí TraceLeaf tính toán với chi phí OpenCode báo cáo</span>
+          </div>
+          <div class="card-content" id="ocResult">
+            <div class="empty-state">Chưa theo dõi phiên nào. Chọn một phiên bên trên và nhấn "Theo dõi".</div>
+          </div>
+        </div>
+      </section>
+
+      <!-- 7. NOSQL & MONGODB OPTIMIZATION PAGE -->
+      <section class="page" id="page-nosql">
+        <div class="page-title-bar">
+          <div>
+            <h1 class="page-title">Tối ưu hóa MongoDB &amp; Nền tảng NoSQL (Database Engineering)</h1>
+            <p class="page-desc">Thực nghiệm phân tích hiệu năng WiredTiger, Explain Plan (IXSCAN vs COLLSCAN), Sandbox kiểm thử $jsonSchema strict và giám sát CDC Oplog Change Streams.</p>
+          </div>
+          <div class="page-actions">
+            <button class="btn btn-outline btn-sm" id="btnRefreshNoSql">
+              <i data-lucide="refresh-cw" class="btn-icon"></i>
+              Làm mới DB Stats
+            </button>
+          </div>
+        </div>
+
+        <!-- Row 1: DB & WiredTiger Storage Metric Cards -->
+        <div class="kpi-grid" id="nosqlDbCards">
+          <!-- Populated by JS: Data size, storage size, compression ratio, index count -->
+        </div>
+
+        <!-- Row 2: Index RAM Footprint & Partial Index Efficiency -->
+        <div class="card mb-4">
+          <div class="card-header">
+            <div class="card-title-group">
+              <h3 class="card-title">Bộ Chỉ mục Spans &amp; Hiệu quả Bộ nhớ Partial Index (Index Storage Breakdown)</h3>
+              <span class="card-subtitle">Minh chứng Partial Index chỉ tiêu tốn vài KB bộ nhớ RAM so với Index toàn phần</span>
+            </div>
+          </div>
+          <div class="table-responsive" id="nosqlIndexTable">
+            <div class="loading-state">Đang tải cấu trúc chỉ mục…</div>
+          </div>
+        </div>
+
+        <!-- Row 3: Live Explain Plan Visualizer (COLLSCAN vs IXSCAN) -->
+        <div class="card mb-4">
+          <div class="card-header">
+            <div class="card-title-group">
+              <h3 class="card-title">Thực nghiệm Đối chứng Kế hoạch Thực thi (Explain Plan Visualizer)</h3>
+              <span class="card-subtitle">So sánh số tài liệu quét (totalDocsExamined) và thời gian thực thi giữa COLLSCAN ($natural) và IXSCAN</span>
+            </div>
+            <div class="card-actions" style="display:flex; gap:10px; align-items:center;">
+              <select id="explainQueryType" class="select">
+                <option value="hallucination">1. Tìm Spans Ảo giác (Partial Index flag=true)</option>
+                <option value="error">2. Tìm Spans Lỗi (Partial Index status.code in [ERROR, CIRCUIT_OPEN])</option>
+                <option value="workspace">3. Lọc Traces theo Workspace (Compound Index workspace + start_time)</option>
+              </select>
+              <button class="btn btn-primary btn-sm" id="btnRunExplain">
+                <i data-lucide="play" class="btn-icon"></i>
+                Chạy Explain Plan
+              </button>
+            </div>
+          </div>
+          <div class="card-content">
+            <div id="explainResults">
+              <div class="empty-state">Nhấn "Chạy Explain Plan" để đo lường và so sánh hiệu năng trực tiếp trên MongoDB.</div>
+            </div>
+          </div>
+        </div>
+
+        <!-- Row 4: Two Columns: $jsonSchema Validation Sandbox & CDC Monitor -->
+        <div class="two-col-grid">
+          <!-- Column 1: $jsonSchema Strict Validation Sandbox -->
+          <div class="card">
+            <div class="card-header">
+              <div class="card-title-group">
+                <h3 class="card-title">Hộp Thử nghiệm Ràng buộc Dữ liệu ($jsonSchema Strict Sandbox)</h3>
+                <span class="card-subtitle">Thực nghiệm Negative Testing — bắt mã lỗi 121 (DocumentValidationFailure)</span>
+              </div>
+            </div>
+            <div class="card-content">
+              <div class="form-group mb-2">
+                <label for="schemaPresetSelect">Chọn Kịch bản Kiểm thử</label>
+                <select id="schemaPresetSelect" class="select">
+                  <option value="valid">✓ Tài liệu Hợp lệ (Valid span document)</option>
+                  <option value="invalid_kind">✗ Vi phạm enum: span_kind = "INVALID_KIND"</option>
+                  <option value="missing_op">✗ Vi phạm required: Thiếu trường "operation_name"</option>
+                  <option value="wrong_type">✗ Vi phạm kiểu dữ liệu: duration_ms = "800ms" (chuỗi thay vì số int)</option>
+                </select>
+              </div>
+              <div class="form-group mb-3">
+                <label for="schemaDocInput">JSON Payload gửi vào MongoDB</label>
+                <textarea id="schemaDocInput" class="input mono" rows="8" style="font-size:12px; resize:vertical;"></textarea>
+              </div>
+              <button class="btn btn-primary btn-sm mb-3" id="btnTestValidation">
+                <i data-lucide="shield-check" class="btn-icon"></i>
+                Kiểm thử với MongoDB Validator
+              </button>
+              <div id="schemaValidationResult">
+                <!-- Validation response card -->
+              </div>
+            </div>
+          </div>
+
+          <!-- Column 2: Oplog Change Streams & CDC Realtime Metrics -->
+          <div class="card">
+            <div class="card-header">
+              <div class="card-title-group">
+                <h3 class="card-title">Giám sát Sự kiện Oplog &amp; Change Streams (CDC Metrics)</h3>
+                <span class="card-subtitle">Kiến trúc hướng sự kiện dựa trên MongoDB Replica Set Change Streams</span>
+              </div>
+            </div>
+            <div class="card-content" id="nosqlCdcContent">
+              <div class="loading-state">Đang tải thông số Change Streams…</div>
+            </div>
+          </div>
+        </div>
+      </section>
+    </main>
+  </div>
 </div>
-<div class="drawer" id="drawer"><button class="btn" id="drawerClose">Đóng</button><div id="drawerBody"></div></div>
-<script src="/static/dashboard.js?v=4"></script>
+
+<!-- Trace Waterfall & Split Inspector Modal / View (Displayed when trace is active) -->
+<div class="waterfall-overlay" id="waterfallOverlay" style="display:none;">
+  <div class="waterfall-container">
+    <!-- Waterfall Top Header -->
+    <div class="waterfall-header">
+      <div class="waterfall-title-group">
+        <div class="waterfall-badge-row">
+          <span class="badge badge-neutral mono font-semibold" id="wfTraceId">tr_...</span>
+          <span class="badge" id="wfStatusBadge">success</span>
+          <span class="badge badge-danger" id="wfHalBadge" style="display:none">⚑ ẢO GIÁC</span>
+        </div>
+        <div class="waterfall-meta">
+          <span>Workspace: <b id="wfWorkspace">-</b></span>
+          <span>Thời lượng: <b id="wfDuration" class="num">- ms</b></span>
+          <span>Tổng chi phí: <b id="wfCost" class="num text-emerald">- USD</b></span>
+          <span>Tổng Spans: <b id="wfSpanCount" class="num">-</b></span>
+        </div>
+      </div>
+      <div class="waterfall-actions">
+        <button class="btn btn-outline btn-sm" id="btnCopyTraceId" title="Sao chép Trace ID">
+          <i data-lucide="copy" class="btn-icon"></i>
+          <span>Copy ID</span>
+        </button>
+        <button class="btn btn-outline btn-sm btn-close" id="btnCloseWaterfall" title="Đóng Waterfall">&times;</button>
+      </div>
+    </div>
+
+    <!-- Waterfall Split Body -->
+    <div class="waterfall-split-body">
+      <!-- Left: Gantt Waterfall Chart -->
+      <div class="waterfall-left-pane">
+        <div class="pane-header">
+          <div style="display:flex; align-items:center; gap:10px;">
+            <span class="pane-title">Waterfall Timeline</span>
+            <div class="segmented-control" id="wfScaleMode">
+              <button class="segment-btn active" data-scale="smart" title="Tối ưu độ rộng tối thiểu để dễ quan sát">Cân bằng</button>
+              <button class="segment-btn" data-scale="real" title="100% Theo thời gian thực">Thực tế</button>
+            </div>
+          </div>
+          <span class="pane-hint">Nhấn vào span để mở thanh thông tin bên phải</span>
+        </div>
+        <!-- Timeline ruler -->
+        <div class="waterfall-ruler" id="wfRuler">
+          <span>0ms</span>
+          <span id="wfRulerMid">-</span>
+          <span id="wfRulerEnd">-</span>
+        </div>
+        <!-- Waterfall Spans List -->
+        <div class="waterfall-tree" id="wfTree">
+          <!-- Spans rendered via JS -->
+        </div>
+      </div>
+
+      <!-- Right: Split Inspector with Tabs -->
+      <div class="waterfall-right-pane" id="wfInspector">
+        <div class="inspector-tabs" id="inspectorTabs">
+          <button class="tab-btn active" data-tab="io">Nội dung I/O</button>
+          <button class="tab-btn" data-tab="cost">Tokens &amp; Chi phí</button>
+          <button class="tab-btn" data-tab="quality">Đánh giá Ảo giác</button>
+          <button class="tab-btn" data-tab="json">Raw JSON</button>
+        </div>
+        <div class="inspector-content" id="inspectorBody">
+          <div class="empty-inspector">
+            <svg class="empty-icon" viewBox="0 0 20 20" fill="currentColor"><path fill-rule="evenodd" d="M18 10a8 8 0 11-16 0 8 8 0 0116 0zm-7-4a1 1 0 11-2 0 1 1 0 012 0zM9 9a1 1 0 000 2v3a1 1 0 001 1h1a1 1 0 100-2v-3a1 1 0 00-1-1H9z" clip-rule="evenodd"/></svg>
+            <span>Chọn một span bên trái để xem chi tiết I/O, tính toán chi phí và đánh giá chất lượng.</span>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+</div>
+
+<!-- Slide-out Drawer for fallback inspector -->
+<div class="drawer" id="drawer">
+  <div class="drawer-header">
+    <h3 class="drawer-title" id="drawerTitle">Chi tiết</h3>
+    <button class="btn btn-outline btn-sm btn-close" id="drawerClose">&times;</button>
+  </div>
+  <div class="drawer-body" id="drawerBody"></div>
+</div>
+
+<!-- Modal Dialog (Replaces native confirm/alert) -->
+<div class="modal-overlay" id="confirmModal" style="display:none;">
+  <div class="modal-card">
+    <div class="modal-header">
+      <h3 class="modal-title" id="modalTitle">Xác nhận thao tác</h3>
+      <button class="btn-close" id="modalCloseBtn">&times;</button>
+    </div>
+    <div class="modal-body" id="modalMessage">
+      Nội dung xác nhận…
+    </div>
+    <div class="modal-footer">
+      <button class="btn btn-outline" id="modalCancelBtn">Hủy bỏ</button>
+      <button class="btn btn-primary" id="modalConfirmBtn">Đồng ý</button>
+    </div>
+  </div>
+</div>
+
+<!-- Toast Notifications Container -->
+<div class="toast-container" id="toastBox"></div>
+
+<script src="/static/dashboard.js?v=8"></script>
 </body>
 </html>

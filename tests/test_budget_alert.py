@@ -248,3 +248,51 @@ def test_b7_atomicity_concurrent_charges(clean_workspace):
     warn_50_count = db.alerts.count_documents({"workspace_id": TEST_WS, "level": "WARN_50"})
     assert warn_50_count == 1
     assert "WARN_50" in budget_doc["triggered"]
+
+
+def test_b8_semantic_loop_early_breaker_with_jev(clean_workspace, monkeypatch):
+    """B8: kiem tra TypeSafe Jev-1.14 phat hien loop vo han va kich hoat early breaker."""
+    db = clean_workspace
+    trace_id = f"{TEST_TRACE_PREFIX}loop"
+
+    # Chen 10 spans lap de kich hoat dieu kien kiem tra Jev
+    spans = [
+        {
+            "_id": f"{TEST_SPAN_PREFIX}loop_{i:02d}",
+            "trace_id": trace_id,
+            "operation_name": "execute_tool",
+            "name": "bash",
+            "status": {"code": "OK"},
+        }
+        for i in range(10)
+    ]
+    db.spans.insert_many(spans, bypass_document_validation=True)
+
+    monkeypatch.setenv("OPENROUTER_API_KEY", "sk-or-test-mock-key")
+
+    class FakeResponse:
+        def __enter__(self):
+            return self
+
+        def __exit__(self, exc_type, exc_val, exc_tb):
+            pass
+
+        def read(self):
+            # Jev primitive choice tra ve { "answers": { "loop_status": { "choice": "stuck_loop" } } }
+            return b'{"answers":{"loop_status":{"type":"choice","choice":"stuck_loop","confidence":0.85}}}'
+
+    def fake_urlopen(req, timeout=3.0):
+        assert "openrouter.ai/api/alpha/decisions" in req.full_url
+        assert "typesafe/jev-1.14" in req.data.decode("utf-8")
+        return FakeResponse()
+
+    monkeypatch.setattr(budget_alert.urllib.request, "urlopen", fake_urlopen)
+
+    assert budget_alert.is_open(TEST_WS) is False
+    # Charge span thu 10 -> Jev xac nhan stuck_loop -> trip semantic_loop_detected
+    budget_alert.charge(TEST_WS, 0.001, trace_id=trace_id)
+
+    assert budget_alert.is_open(TEST_WS) is True
+    alert = db.alerts.find_one({"workspace_id": TEST_WS, "reason": "semantic_loop_detected"})
+    assert alert is not None
+    assert alert["level"] == "CIRCUIT_BREAKER"

@@ -263,17 +263,17 @@ traceleaf/
 │   ├── model_report.js          # aggregation $percentile theo mô hình (P5, ĐÃ CÓ)
 │   └── trace_tree.js            # tái lập cây trace (P5, ĐÃ CÓ)
 ├── templates/
-│   └── dashboard.html           # UI dashboard 5 trang (P7, ĐÃ CÓ)
+│   └── dashboard.html           # UI dashboard 7 trang (P7, ĐÃ CÓ)
 ├── static/
-│   ├── dashboard.css            # style ops-console sáng/tối (P7)
-│   └── dashboard.js             # fetch JSON + SSE realtime (P7)
+│   ├── dashboard.css            # style ops-console Light-first + dark mode (P7)
+│   └── dashboard.js             # fetch JSON + SSE realtime + router hash (P7)
 ├── tests/
 │   ├── test_opencode_collector.py  # 6 case ánh xạ + idempotency + cursor (P2b, ĐÃ CÓ)
 │   ├── fixtures/                   # snapshot API v2 thật (P2b, ĐÃ CÓ)
 │   ├── test_cost_engine.py      # 4 case công thức (C1 = 0.00753) (P3, ĐÃ CÓ)
-│   ├── test_eval_worker.py        # NLI deterministic + live pending→completed (P4b, ĐÃ CÓ)
-│   ├── test_dashboard.py          # API + SSE + write hạn chế (P7, ĐÃ CÓ)
-│   └── test_budget_alert.py     # ngưỡng 50/80/100 không lặp (P4a, ĐÃ CÓ)
+│   ├── test_eval_worker.py        # NLI deterministic + live Jev-1.14 (P4b, ĐÃ CÓ)
+│   ├── test_dashboard.py          # API + SSE + NoSQL engine stats/explain (P7, ĐÃ CÓ)
+│   └── test_budget_alert.py     # ngưỡng 50/80/100 + breaker + semantic loop Jev (P4a, ĐÃ CÓ)
 ├── run_demo.py                  # orchestrator end-to-end (P6, ĐÃ CÓ)
 └── results/                     # kết quả chạy (bảng, explain) đưa vào báo cáo
 ```
@@ -322,14 +322,14 @@ Nguyên tắc làm việc: mỗi tuần mỗi người nộp phần việc trư�
 
 **Chương trình (C):**
 - [x] cost_engine đạt case kiểm chứng §4.2; đổi bảng giá theo thời gian cho kết quả khác. (xong 15/10: pass 11/11 trên MongoDB thật)
-- [x] budget_alert bắn đúng 3 mốc, không lặp; circuit breaker hoạt động ở ca lặp vô hạn. (module + test B1–B7 xong 13/10; nối cost_engine chờ P3)
-- [x] eval_worker cập nhật span pending → completed và set cờ trace cha, không chặn luồng ghi. (xong 15/10: pass 9/9 trên MongoDB thật)
+- [x] budget_alert bắn đúng 3 mốc, không lặp; circuit breaker hoạt động ở ca lặp vô hạn và ngắt sớm semantic loop qua TypeSafe Jev-1.14. (xong 13/10-15/10: pass 8/8 test B1–B8)
+- [x] eval_worker cập nhật span pending → completed và set cờ trace cha, không chặn luồng ghi; tích hợp TypeSafe Jev-1.14. (xong 15/10: pass 10/10 trên MongoDB thật)
 - [x] Collector OpenCode ingest session thật: số span khớp số message; chênh lệch chi phí so với số OpenCode tự báo được giải thích (bảng giá). (xong 12/10, OpenCode v2.0.26, 155 spans tag `opencode`)
 
 **Slide & tổng duyệt (D):**
 - [ ] Slide 12–15 trang, có ảnh chụp demo thật.
 - [x] Chạy kịch bản mục 6 nguyên vẹn một lần không lỗi (run_demo.py PASS liên tiếp 3 lần, xong 15/10).
-- [x] Dashboard realtime hỗ trợ demo/thuyết trình (P7 ngoài đề cương, xong 15/10: Flask + SSE, 5 trang, API 200).
+- [x] Dashboard realtime hỗ trợ demo/thuyết trình (P7 ngoài đề cương, xong 15/10: Flask + SSE 7 trang + module NoSQL: Explain Plan COLLSCAN vs IXSCAN, WiredTiger stats, sandbox $jsonSchema, CDC Oplog, $graphLookup cây trace; full suite 55/55 tests pass).
 
 ---
 

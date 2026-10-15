@@ -63,11 +63,11 @@ APM truyền thống chỉ biết **HTTP 200 + độ trễ**, nhưng với LLM:
 - 🔭 **Distributed tracing chuẩn kép** — OTel GenAI (`gen_ai.*`) + OpenInference (`LLM / AGENT / TOOL / RETRIEVER / CHAIN / EMBEDDING`)
 - 💰 **Cost engine cache-aware** — công thức 4.1–4.4, case kiểm chứng `0.00753 USD`, giá động theo thời gian
 - 🚦 **Budget 3 tầng** — `50% WARN → 80% WARN → 100% HARD`, chống bắn lặp bằng `triggered[]`, atomic `$inc`
-- 🛑 **Circuit breaker** — ngắt agent loop (≥ 50 spans) + burn-rate theo phút
-- 🧠 **Hallucination worker bất đồng bộ** — Change Streams → NLI 100% (50–150ms) + LLM-as-a-Judge sampling 10%
+- 🛑 **Circuit breaker & Early Breaker** — ngắt agent loop (≥ 50 spans) + burn-rate theo phút + ngắt sớm bằng System One Model (Jev-1.14 `choice`)
+- 🧠 **Hallucination worker bất đồng bộ** — Change Streams → NLI / TypeSafe Jev-1.14 (`noul`/`score`) + LLM-as-a-Judge sampling 10%
 - 🤖 **Collector OpenCode** — ingest session agent thật → đối chiếu cost tự tính vs OpenCode báo
-- 📊 **Aggregation $percentile** — P50/P95/P99 latency + TTFT theo model (t-digest)
-- 🗄️ **Schema có validator** — `$jsonSchema` + compound/partial/TTL index + `explain()` before/after
+- 📊 **Aggregation $percentile & $graphLookup** — P50/P95/P99 latency + TTFT theo model (t-digest) + duyệt đồ thị đệ quy cây trace
+- 🗄️ **Kỹ nghệ NoSQL & Schema Validator** — `$jsonSchema` strict (bắt mã lỗi 121) + 5 chỉ mục compound/partial/TTL + Explain Plan trực quan đối chứng COLLSCAN vs IXSCAN
 
 
 ---
@@ -174,22 +174,22 @@ traceleaf/
 │   ├── model_report.js          # $percentile theo model (P5, ĐÃ CÓ)
 │   └── trace_tree.js            # tái lập cây trace (P5, ĐÃ CÓ)
 ├── templates/
-│   └── dashboard.html           # UI dashboard 5 trang (P7, ĐÃ CÓ)
+│   └── dashboard.html           # UI dashboard 7 trang (P7, ĐÃ CÓ)
 ├── static/
-│   ├── dashboard.css            # style ops-console sáng/tối (P7)
-│   └── dashboard.js             # fetch JSON + SSE realtime (P7)
+│   ├── dashboard.css            # style ops-console Light-first + dark mode (P7)
+│   └── dashboard.js             # fetch JSON + SSE realtime + router hash (P7)
 ├── tests/
 │   ├── test_opencode_collector.py # 6 case mapping + idempotency + cursor (P2b, ĐÃ CÓ)
 │   ├── fixtures/                # snapshot API v2 thật (session + messages)
 │   ├── test_cost_engine.py      # 4 case (P3)
-│   ├── test_eval_worker.py      # NLI deterministic + live pending→completed (P4b, ĐÃ CÓ)
-│   ├── test_dashboard.py        # API + SSE + write hạn chế (P7, ĐÃ CÓ)
-│   └── test_budget_alert.py     # ngưỡng 50/80/100 không lặp + breaker (P4a, ĐÃ CÓ)
+│   ├── test_eval_worker.py      # NLI deterministic + live Jev-1.14 (P4b, ĐÃ CÓ)
+│   ├── test_dashboard.py        # API + SSE + NoSQL engine stats/explain (P7, ĐÃ CÓ)
+│   └── test_budget_alert.py     # ngưỡng 50/80/100 + breaker + semantic loop Jev (P4a, ĐÃ CÓ)
 ├── results/                     # kết quả chạy phục vụ báo cáo (P5-P6)
 └── docs/                        # nghiên cứu, kế hoạch, đề cương
 ```
 
-> Trạng thái hiện tại (W2–W4): Hoàn thành toàn bộ code P0–P6 (15/10/2026). P1 xong; P2b xong (`opencode_collector.py`, OpenCode v2.0.26, `model_pricing.countDocuments() = 3`, live 155 spans tag `opencode`). P2 xong (`--traces 200` trên MongoDB thật: 803 spans, ca `agent_loop` đúng 60 span, deterministic). P4a xong (`src/budget_alert.py` + 7 tests B1–B7 pass trên MongoDB thật, 3 mốc cảnh báo không lặp, circuit breaker ngắt theo span count và burn rate, xong 13/10). P3 xong 15/10 (`src/cost_engine.py` + `tests/test_cost_engine.py`: pass 11/11 trên MongoDB thật, C1 = 0.00753; hook `charge()` đã nối P4a; `ws_test_p3` sạch, `ws_banking` nguyên vẹn). P4b xong 15/10 (`src/eval_worker.py` + `tests/test_eval_worker.py`: pass 9/9 trên MongoDB thật, span `pending→completed`, trace cha `has_hallucination:true`). P5 xong 15/10 (`mongo/02_indexes.js`, `pipelines/model_report.js`, `pipelines/trace_tree.js`, explain before/after chứng minh `totalDocsExamined` giảm rõ rệt, kết quả lưu `results/*.sample.json`). P6 xong 15/10 (`run_demo.py` chạy trọn 10 bước, checklist bước 9 PASS liên tiếp 3 lần). P7 xong 15/10 (dashboard Flask + SSE realtime 5 trang, API đọc + ghi hạn chế có xác nhận, 8 tests pass). Toàn bộ 41 unit/integration tests pass.
+> Trạng thái hiện tại (W2–W4): Hoàn thành toàn bộ code P0–P7 (15/10/2026). P1 xong; P2b xong (`opencode_collector.py`, OpenCode v2.0.26, `model_pricing.countDocuments() = 7`, live 155 spans tag `opencode`). P2 xong (`--traces 200` trên MongoDB thật: 803 spans, ca `agent_loop` đúng 60 span, deterministic). P4a xong (`src/budget_alert.py` + 8 tests B1–B8 pass trên MongoDB thật, 3 mốc cảnh báo không lặp, circuit breaker ngắt theo span count/burn rate và ngắt sớm semantic loop qua TypeSafe Jev-1.14, xong 13/10-15/10). P3 xong 15/10 (`src/cost_engine.py` + `tests/test_cost_engine.py`: pass 11/11 trên MongoDB thật, C1 = 0.00753; hook `charge()` đã nối P4a; `ws_test_p3` sạch, `ws_banking` nguyên vẹn). P4b xong 15/10 (`src/eval_worker.py` + `tests/test_eval_worker.py`: pass 10/10 trên MongoDB thật, span `pending→completed`, trace cha `has_hallucination:true`, tích hợp TypeSafe Jev-1.14). P5 xong 15/10 (`mongo/02_indexes.js`, `pipelines/model_report.js`, `pipelines/trace_tree.js`, explain before/after chứng minh `totalDocsExamined` giảm rõ rệt, kết quả lưu `results/*.sample.json`). P6 xong 15/10 (`run_demo.py` chạy trọn 10 bước, checklist bước 9 PASS liên tiếp 3 lần). P7 xong 15/10 (dashboard Flask + SSE realtime 7 trang: Overview/Traces/Ảo giác/Ngân sách/Bảng giá/Tối ưu NoSQL/Trực tiếp, API đọc + ghi hạn chế có xác nhận, 17 tests pass). Toàn bộ 55 unit/integration tests pass.
 
 
 **Vì sao tách `traces` / `spans`?** Một phiên agent dài có hàng trăm span — nhét chung sẽ chạm giới hạn **16MB BSON**.
@@ -287,7 +287,14 @@ python run_demo.py --step 3   # chạy riêng bước 3 để debug
 .venv\Scripts\python -m src.dashboard --port 5000   # mở http://127.0.0.1:5000
 ```
 
-6 trang: Tổng quan · Traces · Ảo giác (duyệt đúng/sai) · Ngân sách (mở lại breaker khi kẹt) · Bảng giá (+ máy tính C1) · **Trực tiếp** (bắt session OpenCode đang chạy để đánh giá).
+7 trang:
+1. **Tổng quan** — 6 KPI cards, 4 biểu đồ Chart.js (P50/P95/P99 latency, tokens composition, workload LLM vs Tool, chi phí model), quản trị ngân sách đa workspace, thước đo Trust Score.
+2. **Traces** — Waterfall Gantt Chart (Smart Scale / Real time), Split Inspector 4 tabs (I/O, Tokens & Chi phí công thức 4.1–4.4, Ảo giác, Raw JSON).
+3. **Ảo giác** — Hàng đợi span bị gắn cờ bởi NLI / TypeSafe Jev-1.14 kèm thẩm định Người dùng (Đúng / Sai).
+4. **Ngân sách** — Giám sát 3 tầng cảnh báo 50% / 80% / 100%, trạng thái Circuit Breaker và mở lại mạch an toàn.
+5. **Bảng giá** — Định mức 7 cấu hình giá động theo thời gian kèm Máy tính mô phỏng tương tác (Interactive Cost Playground).
+6. **Tối ưu NoSQL** — Phân tích nén WiredTiger, RAM Partial Index, Explain Plan trực quan đối chứng COLLSCAN vs IXSCAN, Sandbox $jsonSchema strict (mã lỗi 121), và giám sát Oplog Change Streams.
+7. **Trực tiếp** — Tự động bắt telemetry từ phiên OpenCode đang chạy, tính phí và đối chiếu số liệu thời gian thực.
 
 Dùng thật với session live:
 

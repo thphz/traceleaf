@@ -144,3 +144,64 @@ def test_oc_auto_once_reingests_on_newer_updated(client, mongo_client, monkeypat
         assert out2["ingested"] == [] and calls == ["ses_test_watch_02"]
     finally:
         db["tracked"].delete_many({"_id": "ses_test_watch_02"})
+
+
+def test_db_stats_endpoint(client):
+    """Kiem tra /api/db/stats tra ve thong so WiredTiger va index sizes."""
+    r = client.get("/api/db/stats")
+    assert r.status_code == 200
+    d = r.get_json()
+    assert "database" in d
+    assert "spans" in d
+    assert "traces" in d
+    assert "compression_ratio" in d["database"]
+    assert "index_sizes" in d["spans"]
+
+
+def test_db_explain_endpoint(client):
+    """Kiem tra /api/db/explain so sanh IXSCAN vs COLLSCAN."""
+    r = client.post("/api/db/explain", json={"query_type": "hallucination"})
+    assert r.status_code == 200
+    d = r.get_json()
+    assert d["ok"] is True
+    assert "indexed" in d
+    assert "unindexed" in d
+    assert "improvement" in d
+
+
+def test_db_validate_test_endpoint(client):
+    """Kiem tra /api/db/validate-test bat dung loi $jsonSchema strict 121 khi vi pham."""
+    # 1. Invalid doc: thieu truong bat buoc operation_name
+    invalid_doc = {
+        "trace_id": "tr_test_val_01",
+        "span_kind": "LLM",
+        "start_time": "2026-10-15T00:00:00Z",
+        "status": {"code": "OK"},
+    }
+    r_bad = client.post("/api/db/validate-test", json={"document": invalid_doc})
+    assert r_bad.status_code == 422
+    d_bad = r_bad.get_json()
+    assert d_bad["valid"] is False
+    assert d_bad["error_code"] == 121
+
+    # 2. Valid doc
+    valid_doc = {
+        "trace_id": "tr_test_val_02",
+        "span_kind": "LLM",
+        "operation_name": "chat",
+        "start_time": "2026-10-15T00:00:00Z",
+        "status": {"code": "OK"},
+    }
+    r_ok = client.post("/api/db/validate-test", json={"document": valid_doc})
+    assert r_ok.status_code == 200
+    assert r_ok.get_json()["valid"] is True
+
+
+def test_db_cdc_stats_endpoint(client):
+    """Kiem tra /api/db/cdc-stats tra ve metrics Oplog Change Streams."""
+    r = client.get("/api/db/cdc-stats")
+    assert r.status_code == 200
+    d = r.get_json()
+    assert "cdc_metrics" in d
+    assert d["replica_set"] == "rs0"
+    assert d["stream_collection"] == "spans"

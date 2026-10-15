@@ -15,6 +15,7 @@ import os
 import sys
 import threading
 import time
+import uuid
 from pathlib import Path
 from typing import Any
 
@@ -44,6 +45,7 @@ CLIENT: MongoClient = MongoClient(config.MONGO_URI)
 DB = CLIENT[config.DB_NAME]
 
 REVIEW_VERDICTS = {"confirmed", "dismissed"}
+OC_BASE_URL_DEFAULT = "http://127.0.0.1:4096"
 
 
 def _jsonable(doc: Any) -> Any:
@@ -69,6 +71,88 @@ def _overview() -> dict[str, Any]:
         .limit(5)
     )
     recent_alerts = list(DB.alerts.find({}).sort("at", -1).limit(10))
+
+    # 1. Token economics aggregation (hỗ trợ cả schema usage và token_counts)
+    tok_agg = list(
+        DB.spans.aggregate(
+            [
+                {
+                    "$group": {
+                        "_id": None,
+                        "input_tokens": {"$sum": {"$ifNull": ["$usage.input_tokens", "$token_counts.input", 0]}},
+                        "output_tokens": {"$sum": {"$ifNull": ["$usage.output_tokens", "$token_counts.output", 0]}},
+                        "cache_read_tokens": {
+                            "$sum": {"$ifNull": ["$usage.cache_read_tokens", "$token_counts.cache_read", 0]}
+                        },
+                        "reasoning_tokens": {
+                            "$sum": {"$ifNull": ["$usage.reasoning_tokens", "$token_counts.reasoning", 0]}
+                        },
+                        "total_cost_usd": {"$sum": {"$ifNull": ["$cost_usd", 0.0]}},
+                    }
+                }
+            ]
+        )
+    )
+    tok_doc = tok_agg[0] if tok_agg else {}
+    inp_t = int(tok_doc.get("input_tokens", 0))
+    cache_t = int(tok_doc.get("cache_read_tokens", 0))
+    out_t = int(tok_doc.get("output_tokens", 0))
+    reason_t = int(tok_doc.get("reasoning_tokens", 0))
+    uncached_t = max(0, inp_t - cache_t)
+    cache_hit_pct = round((cache_t / inp_t * 100), 1) if inp_t > 0 else 0.0
+
+    # 2. Workload distribution: LLM vs TOOL vs CHAIN
+    workload_agg = list(
+        DB.spans.aggregate(
+            [
+                {
+                    "$group": {
+                        "_id": "$span_kind",
+                        "count": {"$sum": 1},
+                        "total_duration_ms": {"$sum": {"$ifNull": ["$duration_ms", 0]}},
+                        "avg_duration_ms": {"$avg": {"$ifNull": ["$duration_ms", 0]}},
+                        "total_cost_usd": {"$sum": {"$ifNull": ["$cost_usd", 0.0]}},
+                    }
+                },
+                {"$sort": {"count": -1}},
+            ]
+        )
+    )
+
+    # 3. Quality & Safety health score
+    health_agg = list(
+        DB.spans.aggregate(
+            [
+                {"$match": {"evaluations.hallucination": {"$exists": True}}},
+                {
+                    "$group": {
+                        "_id": None,
+                        "avg_score": {"$avg": "$evaluations.hallucination.score"},
+                        "flagged": {
+                            "$sum": {
+                                "$cond": [{"$eq": ["$evaluations.hallucination.flag", True]}, 1, 0]
+                            }
+                        },
+                        "evaluated": {"$sum": 1},
+                    }
+                },
+            ]
+        )
+    )
+    h_doc = health_agg[0] if health_agg else {}
+    avg_score = round(float(h_doc.get("avg_score", 0.0)), 3)
+    trust_score_pct = round(max(0.0, 100.0 - (avg_score * 100.0)), 1)
+
+    # 4. Multi-workspace budget matrix
+    all_budgets = list(DB.budgets.find({}))
+    for b in all_budgets:
+        b_limit = float(b.get("budget_limit_usd", config.BUDGET_LIMIT_USD))
+        b_spend = float(b.get("current_spend_usd", 0.0))
+        b["spend_usd"] = round(b_spend, 5)
+        b["limit_usd"] = b_limit
+        b["ratio"] = round(b_spend / b_limit, 4) if b_limit > 0 else 0.0
+        b["breaker_open"] = bool(b.get("circuit_breaker_open", False))
+
     return {
         "budget": {
             "workspace_id": budget.get("workspace_id", "ws_banking"),
@@ -78,6 +162,7 @@ def _overview() -> dict[str, Any]:
             "triggered": budget.get("triggered", []),
             "breaker_open": bool(budget.get("circuit_breaker_open", False)),
         },
+        "all_budgets": _jsonable(all_budgets),
         "counts": {
             "traces": DB.traces.count_documents({}),
             "spans": DB.spans.count_documents({}),
@@ -85,6 +170,22 @@ def _overview() -> dict[str, Any]:
             "completed": DB.spans.count_documents({"evaluations.status": "completed"}),
             "hallucination_traces": DB.traces.count_documents({"has_hallucination": True}),
             "alerts": DB.alerts.count_documents({}),
+        },
+        "token_economics": {
+            "input_tokens": inp_t,
+            "uncached_tokens": uncached_t,
+            "cache_read_tokens": cache_t,
+            "output_tokens": out_t,
+            "reasoning_tokens": reason_t,
+            "cache_hit_pct": cache_hit_pct,
+            "total_cost_usd": round(float(tok_doc.get("total_cost_usd", 0.0)), 5),
+        },
+        "workload": _jsonable(workload_agg),
+        "health": {
+            "avg_hallucination_score": avg_score,
+            "trust_score_pct": trust_score_pct,
+            "flagged": int(h_doc.get("flagged", 0)),
+            "evaluated": int(h_doc.get("evaluated", 0)),
         },
         "top_traces": _jsonable(top),
         "recent_alerts": _jsonable(recent_alerts),
@@ -119,18 +220,41 @@ def api_traces():
 
 @app.get("/api/trace/<trace_id>")
 def api_trace(trace_id: str):
-    """1 trace + spans kem depth uoc luong theo parent_span_id."""
+    """1 trace + spans kem depth uoc luong bang $graphLookup NoSQL (fallback while loop)."""
     trace = DB.traces.find_one({"_id": trace_id})
     if trace is None:
         return jsonify({"error": "trace not found"}), 404
-    spans = list(DB.spans.find({"trace_id": trace_id}).sort("start_time", 1))
-    by_id = {s["_id"]: s for s in spans}
-    for s in spans:
-        depth, cur = 0, s
-        while cur.get("parent_span_id") and cur["parent_span_id"] in by_id and depth < 20:
-            depth += 1
-            cur = by_id[cur["parent_span_id"]]
-        s["_depth"] = depth
+
+    try:
+        # NoSQL Graph Traversal: $graphLookup native hierarchy
+        pipeline = [
+            {"$match": {"trace_id": trace_id}},
+            {
+                "$graphLookup": {
+                    "from": "spans",
+                    "startWith": "$parent_span_id",
+                    "connectFromField": "parent_span_id",
+                    "connectToField": "_id",
+                    "as": "_ancestors",
+                    "maxDepth": 20,
+                }
+            },
+            {"$addFields": {"_depth": {"$size": "$_ancestors"}}},
+            {"$project": {"_ancestors": 0}},
+            {"$sort": {"start_time": 1}},
+        ]
+        spans = list(DB.spans.aggregate(pipeline))
+    except Exception:
+        # Fallback de phong loi graphLookup
+        spans = list(DB.spans.find({"trace_id": trace_id}).sort("start_time", 1))
+        by_id = {s["_id"]: s for s in spans}
+        for s in spans:
+            depth, cur = 0, s
+            while cur.get("parent_span_id") and cur["parent_span_id"] in by_id and depth < 20:
+                depth += 1
+                cur = by_id[cur["parent_span_id"]]
+            s["_depth"] = depth
+
     return jsonify({"trace": _jsonable(trace), "spans": _jsonable(spans)})
 
 
@@ -174,6 +298,15 @@ def api_report():
                 "_id": "$model_config.response_model",
                 "total_calls": {"$sum": 1},
                 "total_cost_usd": {"$sum": "$cost_usd"},
+                "total_input_tokens": {
+                    "$sum": {"$ifNull": ["$usage.input_tokens", "$token_counts.input", 0]}
+                },
+                "total_output_tokens": {
+                    "$sum": {"$ifNull": ["$usage.output_tokens", "$token_counts.output", 0]}
+                },
+                "cached_tokens_saved": {
+                    "$sum": {"$ifNull": ["$usage.cache_read_tokens", "$token_counts.cache_read", 0]}
+                },
                 "latency_percentiles": {
                     "$percentile": {"input": "$duration_ms", "p": [0.50, 0.95, 0.99], "method": "approximate"}
                 },
@@ -188,6 +321,9 @@ def api_report():
                 "_id": 0,
                 "total_calls": 1,
                 "total_cost_usd": {"$round": [{"$ifNull": ["$total_cost_usd", 0.0]}, 4]},
+                "total_input_tokens": 1,
+                "total_output_tokens": 1,
+                "cached_tokens_saved": 1,
                 "latency_p50_ms": {"$arrayElemAt": ["$latency_percentiles", 0]},
                 "latency_p95_ms": {"$arrayElemAt": ["$latency_percentiles", 1]},
                 "latency_p99_ms": {"$arrayElemAt": ["$latency_percentiles", 2]},
@@ -239,18 +375,34 @@ def api_breaker_reset():
     return jsonify({"ok": True, "workspace": workspace})
 
 
+_CDC_METRICS: dict[str, Any] = {
+    "total_events": 0,
+    "last_event_at": None,
+    "last_op": None,
+    "stream_active": False,
+    "started_at": datetime.now(timezone.utc).isoformat(),
+}
+
+
 def _event_stream():
     """SSE: Change Streams tren spans; fallback polling 2s khi khong co replica set."""
+    global _CDC_METRICS
     yield "event: hello\ndata: {}\n\n"
     try:
         with DB.spans.watch([{"$match": {"operationType": {"$in": ["insert", "update", "replace"]}}}]) as stream:
+            _CDC_METRICS["stream_active"] = True
             for change in stream:
                 doc = change.get("fullDocument") or {}
-                payload = {"op": change.get("operationType"), "_id": doc.get("_id"),
+                op = change.get("operationType")
+                _CDC_METRICS["total_events"] += 1
+                _CDC_METRICS["last_event_at"] = datetime.now(timezone.utc).isoformat()
+                _CDC_METRICS["last_op"] = op
+                payload = {"op": op, "_id": doc.get("_id"),
                            "trace_id": doc.get("trace_id"), "status": (doc.get("status") or {}).get("code"),
                            "eval": (doc.get("evaluations") or {}).get("status")}
                 yield f"event: span\ndata: {json.dumps(payload, default=str)}\n\n"
     except pymongo.errors.PyMongoError:
+        _CDC_METRICS["stream_active"] = False
         last = ""
         while True:
             snap = json.dumps({
@@ -270,9 +422,187 @@ def api_events():
                     headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"})
 
 
+@app.get("/api/db/stats")
+def api_db_stats():
+    """Thong ke storage, WiredTiger compression va index sizes tren MongoDB (NoSQL)."""
+    try:
+        db_stats = DB.command("dbStats")
+        spans_stats = DB.command("collStats", "spans")
+        traces_stats = DB.command("collStats", "traces")
+
+        data_size = db_stats.get("dataSize", 0)
+        storage_size = db_stats.get("storageSize", 0)
+        compression_ratio = round(data_size / storage_size, 2) if storage_size > 0 else 1.0
+
+        return jsonify({
+            "database": {
+                "db": config.DB_NAME,
+                "collections": db_stats.get("collections", 0),
+                "objects": db_stats.get("objects", 0),
+                "data_size_bytes": data_size,
+                "storage_size_bytes": storage_size,
+                "indexes": db_stats.get("indexes", 0),
+                "index_size_bytes": db_stats.get("indexSize", 0),
+                "compression_ratio": compression_ratio,
+            },
+            "spans": {
+                "count": spans_stats.get("count", 0),
+                "size_bytes": spans_stats.get("size", 0),
+                "storage_size_bytes": spans_stats.get("storageSize", 0),
+                "avg_obj_size_bytes": spans_stats.get("avgObjSize", 0),
+                "index_sizes": spans_stats.get("indexSizes", {}),
+                "total_index_size": spans_stats.get("totalIndexSize", 0),
+            },
+            "traces": {
+                "count": traces_stats.get("count", 0),
+                "size_bytes": traces_stats.get("size", 0),
+                "storage_size_bytes": traces_stats.get("storageSize", 0),
+                "index_sizes": traces_stats.get("indexSizes", {}),
+            },
+        })
+    except Exception as exc:
+        return jsonify({"error": str(exc)}), 500
+
+
+@app.post("/api/db/explain")
+def api_db_explain():
+    """Chay explain('executionStats') so sanh co index (IXSCAN) vs quet toan bo (COLLSCAN)."""
+    data = request.get_json(force=True, silent=True) or {}
+    q_type = data.get("query_type", "hallucination")
+
+    if q_type == "hallucination":
+        filt = {"evaluations.hallucination.flag": True}
+        coll = DB.spans
+        idx_name = "idx_spans_hallucination_partial"
+        desc = "Truy vấn tìm Spans bị gắn cờ Ảo giác (Partial Index)"
+    elif q_type == "error":
+        filt = {"status.code": {"$in": ["ERROR", "CIRCUIT_OPEN"]}}
+        coll = DB.spans
+        idx_name = "idx_spans_error_partial"
+        desc = "Truy vấn tìm Spans lỗi / Circuit Open (Partial Index)"
+    else:  # workspace
+        filt = {"workspace_id": data.get("workspace", "ws_banking")}
+        coll = DB.traces
+        idx_name = "idx_traces_workspace_start_desc"
+        desc = "Truy vấn lọc Traces theo Workspace & thời gian (Compound Index)"
+
+    def extract_stats(exp):
+        exec_stats = exp.get("executionStats") or {}
+        stages = exec_stats.get("executionStages") or {}
+        stage_name = stages.get("stage", "UNKNOWN")
+        input_stage = stages.get("inputStage") or {}
+        if input_stage.get("stage"):
+            stage_name = f"{stage_name} -> {input_stage.get('stage')}"
+
+        return {
+            "stage": stage_name,
+            "totalDocsExamined": exec_stats.get("totalDocsExamined", 0),
+            "totalKeysExamined": exec_stats.get("totalKeysExamined", 0),
+            "nReturned": exec_stats.get("nReturned", 0),
+            "executionTimeMillis": exec_stats.get("executionTimeMillis", 0),
+        }
+
+    try:
+        # 1. Chay co dung index bang MongoDB command explain executionStats
+        try:
+            exp_indexed = DB.command(
+                "explain",
+                {"find": coll.name, "filter": filt, "hint": idx_name},
+                verbosity="executionStats",
+            )
+            stats_indexed = extract_stats(exp_indexed)
+            stats_indexed["indexUsed"] = idx_name
+        except Exception:
+            exp_indexed = DB.command(
+                "explain",
+                {"find": coll.name, "filter": filt},
+                verbosity="executionStats",
+            )
+            stats_indexed = extract_stats(exp_indexed)
+            stats_indexed["indexUsed"] = "default/auto"
+
+        # 2. Chay quet toan bo khong index (COLLSCAN bang hint {$natural: 1})
+        exp_unindexed = DB.command(
+            "explain",
+            {"find": coll.name, "filter": filt, "hint": {"$natural": 1}},
+            verbosity="executionStats",
+        )
+        stats_unindexed = extract_stats(exp_unindexed)
+        stats_unindexed["indexUsed"] = "COLLSCAN ($natural: 1)"
+
+        return jsonify({
+            "ok": True,
+            "query_type": q_type,
+            "description": desc,
+            "filter": filt,
+            "indexed": stats_indexed,
+            "unindexed": stats_unindexed,
+            "improvement": {
+                "docs_scanned_reduced": max(0, stats_unindexed["totalDocsExamined"] - stats_indexed["totalDocsExamined"]),
+                "ratio": round(stats_unindexed["totalDocsExamined"] / max(1, stats_indexed["totalDocsExamined"]), 2),
+            }
+        })
+    except Exception as exc:
+        return jsonify({"error": str(exc)}), 500
+
+
+@app.post("/api/db/validate-test")
+def api_db_validate_test():
+    """Sandbox kiem tra $jsonSchema validation: chap nhan doc hop le, bat ma loi 121 khi vi pham."""
+    data = request.get_json(force=True, silent=True) or {}
+    sample_doc = data.get("document")
+
+    if not sample_doc or not isinstance(sample_doc, dict):
+        return jsonify({"error": "document is required as JSON object"}), 400
+
+    fake_id = f"test_val_{uuid.uuid4().hex[:8]}"
+    doc_to_test = dict(sample_doc)
+    doc_to_test["_id"] = fake_id
+
+    # Parse ISO string thanh datetime (BSON Date) cho cac truong thoi gian
+    for dt_field in ["start_time", "end_time", "created_at"]:
+        val = doc_to_test.get(dt_field)
+        if isinstance(val, str):
+            try:
+                doc_to_test[dt_field] = datetime.fromisoformat(val.replace("Z", "+00:00"))
+            except Exception:
+                pass
+
+    try:
+        DB.spans.insert_one(doc_to_test)
+        DB.spans.delete_one({"_id": fake_id})
+        return jsonify({
+            "valid": True,
+            "status": "VALID",
+            "message": "Tài liệu vượt qua kiểm tra $jsonSchema strict trên MongoDB (Dữ liệu hoàn toàn hợp lệ)",
+        })
+    except pymongo.errors.OperationFailure as exc:
+        return jsonify({
+            "valid": False,
+            "status": "VALIDATION_FAILED",
+            "error_code": exc.code,
+            "error_name": "DocumentValidationFailure (Code 121)",
+            "details": exc.details if hasattr(exc, "details") else str(exc),
+            "message": str(exc),
+        }), 422
+    except Exception as exc:
+        return jsonify({"error": str(exc)}), 500
+
+
+@app.get("/api/db/cdc-stats")
+def api_db_cdc_stats():
+    """Thong ke Oplog Change Streams event metrics."""
+    return jsonify({
+        "cdc_metrics": _CDC_METRICS,
+        "replica_set": "rs0",
+        "stream_collection": "spans",
+        "timestamp": datetime.now(timezone.utc).isoformat(),
+    })
+
+
 def _oc_base() -> str:
-    """Base URL OpenCode server (bien runtime tuy chon, ngoai 8 bien .env)."""
-    return os.getenv("OPENCODE_BASE_URL", "http://127.0.0.1:4096")
+    """Base URL OpenCode server — doc MOI LAN (launcher dat env sau khi import)."""
+    return os.getenv("OPENCODE_BASE_URL") or OC_BASE_URL_DEFAULT
 
 
 @app.get("/api/oc/status")
@@ -319,7 +649,7 @@ def api_oc_ingest():
     if session_id == "latest":
         session_id = max(sessions.values(), key=lambda s: (s.get("time") or {}).get("updated", 0))["id"]
     try:
-        result = _ingest_session(session_id)
+        result = _ingest_session(str(session_id))
     except Exception as exc:
         return jsonify({"error": str(exc)[:300]}), 502
     DB["tracked"].update_one(

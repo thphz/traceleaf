@@ -42,7 +42,7 @@ Nếu có mongosh, tương đương: `00_reset.js` → `01_collections.js` → `
 ```powershell
 .venv\Scripts\python run_demo.py            # trọn 10 bước, ~1 phút, checklist bước 9 phải ALL PASS
 .venv\Scripts\python run_demo.py --step 3   # chạy riêng 1 bước để debug
-.venv\Scripts\python -m pytest tests/ -q    # 44 tests (tự skip phần DB nếu Mongo chưa chạy)
+.venv\Scripts\python -m pytest tests/ -q    # 55 tests (tự skip phần DB nếu Mongo chưa chạy)
 ```
 
 Kết quả mẫu mỗi bước lưu ở `results/*.sample.json` (chỉ file `*.sample.json` mới được commit).
@@ -53,7 +53,7 @@ Kết quả mẫu mỗi bước lưu ở `results/*.sample.json` (chỉ file `*.
 .venv\Scripts\python -m src.dashboard --port 5000   # mở http://127.0.0.1:5000
 ```
 
-6 trang: Tổng quan · Traces · Ảo giác (duyệt đúng/sai) · Ngân sách (mở lại breaker khi kẹt) · Bảng giá (+ máy tính C1) · Trực tiếp.
+7 trang: Tổng quan · Traces · Ảo giác (duyệt đúng/sai) · Ngân sách (mở lại breaker khi kẹt) · Bảng giá (+ máy tính C1) · **Tối ưu NoSQL** (Explain Plan, WiredTiger, sandbox $jsonSchema, CDC Oplog) · Trực tiếp.
 
 ## 6. Chế độ dùng thật với OpenCode
 
@@ -77,7 +77,7 @@ DB đang ở chế độ dùng thật (đã xóa traces/spans/alerts demo, budge
 ## 8. Biến môi trường
 
 8 biến chính trong `.env` (xem `.env.example`): `MONGO_URI, DB_NAME, RANDOM_SEED, BUDGET_LIMIT_USD, ALERT_THRESHOLDS, CIRCUIT_BREAKER_MAX_SPANS, JUDGE_SAMPLE_RATE, NLI_MODEL_NAME`.
-Biến runtime tùy chọn (ngoài 8 biến, không commit): `OPENCODE_BASE_URL` (mặc định `http://127.0.0.1:4096`), `OPENCODE_SERVER_USERNAME`/`OPENCODE_SERVER_PASSWORD`.
+Biến runtime tùy chọn (ngoài 8 biến, không commit): `OPENROUTER_API_KEY` (thẩm định và ngắt mạch sớm bằng TypeSafe Jev-1.14), `OPENCODE_BASE_URL` (mặc định `http://127.0.0.1:4096`), `OPENCODE_SERVER_USERNAME`/`OPENCODE_SERVER_PASSWORD`.
 
 ## 9. Sự cố thường gặp
 

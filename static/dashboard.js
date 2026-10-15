@@ -1,172 +1,1716 @@
-/* TraceLeaf Dashboard — vanilla JS, fetch JSON + SSE realtime. */
+/* TraceLeaf Dashboard — Modern LLM Observability Client
+ * Vanilla ES6+, Chart.js integration, Waterfall Timeline & Split Inspector,
+ * Realtime Change Streams SSE, URL Hash Router, Non-blocking Modals & Toasts.
+ */
 "use strict";
+
 const $ = (id) => document.getElementById(id);
 const fmt$ = (n) => (n == null ? "-" : Number(n).toFixed(5));
-const fmtT = (iso) => { if (!iso) return "-"; const d = new Date(iso); return d.toLocaleString("vi-VN"); };
-function pill(text, kind) { return `<span class="pill ${kind}">${text}</span>`; }
-function statusPill(s) {
-  if (s === "OK" || s === "success") return pill(s, "ok");
-  if (s === "CIRCUIT_OPEN" || s === "circuit_open") return pill(s, "bad");
-  return pill(s || "-", "warn");
-}
-function flagPill(f) { return f == null ? "-" : (f ? pill("hallucination", "bad") : pill("bình thường", "ok")); }
+const fmtT = (iso) => {
+  if (!iso) return "-";
+  const d = new Date(iso);
+  return d.toLocaleString("vi-VN");
+};
 
-// --- Dieu huong tabs ---
-$("nav").addEventListener("click", (e) => {
-  const b = e.target.closest("button"); if (!b) return;
-  document.querySelectorAll(".nav button").forEach((x) => x.classList.remove("active"));
-  b.classList.add("active");
+// UI Badge Generators
+function pill(text, kind) {
+  return `<span class="badge badge-${kind}">${text}</span>`;
+}
+
+function statusPill(s) {
+  if (s === "OK" || s === "success") return pill("SUCCESS", "success");
+  if (s === "CIRCUIT_OPEN" || s === "circuit_open") return pill("CIRCUIT_OPEN", "danger");
+  return pill(s || "-", "warning");
+}
+
+function flagPill(f) {
+  if (f == null) return "-";
+  return f ? pill("⚑ Ảo giác", "danger") : pill("Bình thường", "success");
+}
+
+function kindPill(kind) {
+  const k = String(kind || "").toUpperCase();
+  if (k === "LLM") return `<span class="badge badge-llm">LLM</span>`;
+  if (k === "TOOL") return `<span class="badge badge-tool">TOOL</span>`;
+  return `<span class="badge badge-chain">${k || "SPAN"}</span>`;
+}
+
+// --- Notification Toast & Confirmation Modal ---
+function showToast(message, type = "info") {
+  const box = $("toastBox");
+  if (!box) return;
+  const t = document.createElement("div");
+  t.className = `toast ${type}`;
+  t.innerHTML = `<span>${message}</span>`;
+  box.appendChild(t);
+  setTimeout(() => {
+    t.style.opacity = "0";
+    t.style.transform = "translateX(20px)";
+    t.style.transition = "all 0.2s ease";
+    setTimeout(() => t.remove(), 250);
+  }, 3500);
+}
+
+function showConfirm(title, message, onConfirm) {
+  const modal = $("confirmModal");
+  if (!modal) {
+    if (window.confirm(`${title}\n${message}`)) onConfirm();
+    return;
+  }
+  $("modalTitle").textContent = title;
+  $("modalMessage").innerHTML = message;
+  modal.style.display = "flex";
+
+  const close = () => {
+    modal.style.display = "none";
+    $("modalConfirmBtn").onclick = null;
+    $("modalCancelBtn").onclick = null;
+    $("modalCloseBtn").onclick = null;
+  };
+
+  $("modalCloseBtn").onclick = close;
+  $("modalCancelBtn").onclick = close;
+  $("modalConfirmBtn").onclick = () => {
+    close();
+    onConfirm();
+  };
+}
+
+// --- Navigation & URL Hash Router ---
+const PAGE_TITLES = {
+  overview: "Tổng quan hệ thống",
+  traces: "Truy vết Traces & Spans",
+  hal: "Hàng đợi kiểm duyệt ảo giác",
+  budget: "Ngân sách & Guardrails",
+  pricing: "Bảng giá & Mô phỏng",
+  nosql: "Tối ưu hóa MongoDB & Phân tích NoSQL",
+  live: "Phiên trực tiếp OpenCode",
+};
+
+function switchPage(page, updateHash = true) {
+  const btn = document.querySelector(`.nav button[data-page="${page}"]`);
+  if (!btn) return;
+
+  document.querySelectorAll(".nav button").forEach((b) => b.classList.remove("active"));
+  btn.classList.add("active");
+
   document.querySelectorAll(".page").forEach((p) => p.classList.remove("active"));
-  $("page-" + b.dataset.page).classList.add("active");
-  loadPage(b.dataset.page);
+  const target = $("page-" + page);
+  if (target) target.classList.add("active");
+
+  if ($("crumbCurrent")) {
+    $("crumbCurrent").textContent = PAGE_TITLES[page] || page;
+  }
+
+  if (updateHash && window.location.hash !== `#${page}`) {
+    history.pushState(null, null, `#${page}`);
+  }
+
+  loadPage(page);
+}
+
+function handleHashChange() {
+  const hash = window.location.hash.slice(1);
+  if (!hash) {
+    switchPage("overview", false);
+    return;
+  }
+  if (hash.startsWith("trace/")) {
+    const traceId = decodeURIComponent(hash.slice(6));
+    switchPage("traces", false);
+    openTrace(traceId);
+    return;
+  }
+  if (["overview", "traces", "hal", "budget", "pricing", "nosql", "live"].includes(hash)) {
+    switchPage(hash, false);
+  } else {
+    switchPage("overview", false);
+  }
+}
+
+$("nav").addEventListener("click", (e) => {
+  const b = e.target.closest("button");
+  if (!b || !b.dataset.page) return;
+  switchPage(b.dataset.page, true);
 });
+
+window.addEventListener("hashchange", handleHashChange);
+
+// --- Theme Switcher ---
 $("theme").addEventListener("click", () => {
   const dark = document.documentElement.dataset.theme !== "dark";
   document.documentElement.dataset.theme = dark ? "dark" : "";
   localStorage.setItem("tl-theme", dark ? "dark" : "");
-  $("theme").textContent = dark ? "Chế độ sáng" : "Chế độ tối";
+  updateThemeButton(dark);
+  if (window._reportData) renderCharts(window._reportData, window._overviewData);
 });
-if (localStorage.getItem("tl-theme") === "dark") { document.documentElement.dataset.theme = "dark"; $("theme").textContent = "Chế độ sáng"; }
+
+function updateThemeButton(isDark) {
+  const btn = $("theme");
+  if (!btn) return;
+  const label = btn.querySelector("span");
+  if (label) label.textContent = isDark ? "Chế độ sáng" : "Chế độ tối";
+  const icon = $("themeIcon");
+  if (icon) {
+    icon.setAttribute("data-lucide", isDark ? "sun" : "moon");
+  }
+  refreshIcons();
+}
+
+if (localStorage.getItem("tl-theme") === "dark") {
+  document.documentElement.dataset.theme = "dark";
+  updateThemeButton(true);
+}
+
+// Fallback Drawer close
 $("drawerClose").addEventListener("click", () => $("drawer").classList.remove("open"));
-function openDrawer(html) { $("drawerBody").innerHTML = html; $("drawer").classList.add("open"); }
+function openDrawer(title, html) {
+  $("drawerTitle").textContent = title || "Chi tiết";
+  $("drawerBody").innerHTML = html;
+  $("drawer").classList.add("open");
+}
 
-// --- Overview ---
+// --- Overview: Metrics, Charts, Top Traces, Alerts ---
+let _chartLatency = null;
+let _chartTokens = null;
+let _chartWorkload = null;
+let _chartCost = null;
+
 async function loadOverview() {
-  const o = await (await fetch("/api/overview")).json();
-  const c = o.counts, b = o.budget;
-  $("kpis").innerHTML = [
-    ["Traces", c.traces, ""], ["Spans", c.spans, ""],
-    ["Pending", c.pending, ""], ["Completed", c.completed, ""],
-    ["Trace ảo giác", c.hallucination_traces, ""], ["Alerts", c.alerts, ""],
-  ].map(([t, v, s]) => `<div class="card kpi"><h3>${t}</h3><b>${v}</b> <small>${s}</small></div>`).join("");
-  const pct = Math.min(100, b.ratio * 100);
-  $("budgetBox").innerHTML = `<b class="num">${b.spend_usd} / ${b.limit_usd} USD (${pct.toFixed(1)}%)</b>
-    <div class="bar"><div style="width:${pct}%"></div></div>
-    <p>Mốc đã bắn: ${(b.triggered || []).join(", ") || "chưa có"} · Breaker: ${b.breaker_open ? pill("OPEN", "bad") : pill("đóng", "ok")}</p>`;
-  $("topBox").innerHTML = `<table><thead><tr><th>Trace</th><th>Workspace</th><th class="n">Cost USD</th><th>Status</th></tr></thead><tbody>` +
-    o.top_traces.map((t) => `<tr data-trace="${t._id}"><td class="mono">${t._id}</td><td>${t.workspace_id || ""}</td><td class="n num">${fmt$(t.total_cost_usd)}</td><td>${statusPill(t.status)}</td></tr>`).join("") + `</tbody></table>`;
-  $("alertsBox").innerHTML = `<table><thead><tr><th>Mức</th><th class="n">Tỉ lệ</th><th>Thời điểm</th><th>Nội dung</th></tr></thead><tbody>` +
-    (o.recent_alerts.map((a) => `<tr><td>${pill(a.level, a.level === "CIRCUIT_BREAKER" ? "bad" : "warn")}</td><td class="n num">${a.ratio}</td><td>${fmtT(a.at)}</td><td>${a.message || ""}</td></tr>`).join("") || `<tr><td colspan="4"><div class="empty">Chưa có cảnh báo — chạy demo để sinh dữ liệu.</div></td></tr>`) + `</tbody></table>`;
-  document.querySelectorAll("#topBox tr[data-trace]").forEach((r) => r.addEventListener("click", () => openTrace(r.dataset.trace)));
-}
+  try {
+    const [overviewData, reportData] = await Promise.all([
+      (await fetch("/api/overview")).json(),
+      (await fetch("/api/report")).json(),
+    ]);
 
-// --- Traces ---
-async function loadTraces() {
-  const p = new URLSearchParams({ workspace: $("fWorkspace").value, tag: $("fTag").value, status: $("fStatus").value, limit: 50 });
-  const rows = await (await fetch("/api/traces?" + p)).json();
-  $("traceBox").innerHTML = rows.length ? `<table><thead><tr><th>Trace</th><th>Workspace</th><th class="n">Cost</th><th>Status</th><th>Ảo giác</th><th>Bắt đầu</th></tr></thead><tbody>` +
-    rows.map((t) => `<tr data-trace="${t._id}"><td class="mono">${t._id}</td><td>${t.workspace_id || ""}</td><td class="n num">${fmt$(t.total_cost_usd)}</td><td>${statusPill(t.status)}</td><td>${flagPill(t.has_hallucination)}</td><td>${fmtT(t.start_time)}</td></tr>`).join("") + `</tbody></table>`
-    : `<div class="empty">Không có trace — kiểm tra bộ lọc hoặc chạy demo.</div>`;
-  document.querySelectorAll("#traceBox tr[data-trace]").forEach((r) => r.addEventListener("click", () => openTrace(r.dataset.trace)));
-}
-$("fGo").addEventListener("click", loadTraces);
-async function openTrace(id) {
-  const d = await (await fetch("/api/trace/" + encodeURIComponent(id))).json();
-  if (d.error) { openDrawer(`<p>${d.error}</p>`); return; }
-  const tree = d.spans.map((s) => {
-    const ind = "&nbsp;&nbsp;".repeat(s._depth || 0);
-    const flag = s.evaluations && s.evaluations.hallucination && s.evaluations.hallucination.flag ? " ⚑" : "";
-    return `<div>${ind}[${s.span_kind}] <a href="#" data-span="${s._id}">${s._id}</a> ${s.duration_ms}ms ${s.cost_usd != null ? s.cost_usd + " USD" : ""}${flag}</div>`;
-  }).join("");
-  openDrawer(`<h2 class="mono">${d.trace._id}</h2><p>${statusPill(d.trace.status)} · <span class="num">${fmt$(d.trace.total_cost_usd)} USD</span> · ${d.spans.length} spans</p><div class="tree">${tree}</div><h2>JSON trace</h2><pre>${JSON.stringify(d.trace, null, 1).slice(0, 2000)}</pre>`);
-  document.querySelectorAll("#drawerBody a[data-span]").forEach((a) => a.addEventListener("click", async (e) => {
-    e.preventDefault();
-    const s = d.spans.find((x) => x._id === a.dataset.span);
-    openDrawer(`<h2 class="mono">${s._id}</h2><pre>${JSON.stringify(s, null, 1).slice(0, 4000)}</pre>`);
-  }));
-}
+    window._reportData = reportData;
+    window._overviewData = overviewData;
+    const c = overviewData.counts || {};
+    const b = overviewData.budget || {};
+    const tok = overviewData.token_economics || {};
+    const health = overviewData.health || {};
+    const allBudgets = overviewData.all_budgets || (b.workspace_id ? [b] : []);
 
-// --- Hallucinations + review ---
-async function loadHal() {
-  const rows = await (await fetch("/api/hallucinations?limit=50")).json();
-  $("halBox").innerHTML = rows.length ? `<table><thead><tr><th>Span</th><th class="n">Score</th><th>Judge</th><th>Review</th><th></th></tr></thead><tbody>` +
-    rows.map((s) => {
-      const h = s.evaluations.hallucination || {};
-      const rv = (s.evaluations.reviewed || {}).verdict || "-";
-      return `<tr><td class="mono">${s._id}<br><small>${(s.io && s.io.output && s.io.output.content || "").slice(0, 90)}</small></td><td class="n num">${h.score}</td><td><small>${(s.evaluations.judge_rationale || "-").slice(0, 120)}</small></td><td>${rv}</td><td><button class="btn" data-ok="${s._id}">Đúng</button> <button class="btn" data-no="${s._id}">Sai</button></td></tr>`;
-    }).join("") + `</tbody></table>` : `<div class="empty">Không có span bị gắn cờ.</div>`;
-  document.querySelectorAll("#halBox [data-ok]").forEach((b) => b.addEventListener("click", () => review(b.dataset.ok, "confirmed")));
-  document.querySelectorAll("#halBox [data-no]").forEach((b) => b.addEventListener("click", () => review(b.dataset.no, "dismissed")));
-}
-async function review(span_id, verdict) {
-  if (!confirm(`Xác nhận đánh dấu "${verdict}" cho ${span_id}?`)) return;
-  const r = await fetch("/api/review", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ span_id, verdict }) });
-  if (!r.ok) alert("Lỗi: " + (await r.json()).error);
-  loadHal();
-}
+    const cacheHitPct = tok.cache_hit_pct ?? 0;
+    const trustScorePct = health.trust_score_pct ?? 100;
+    const totalCostUsd = tok.total_cost_usd ?? (b.spend_usd ?? 0);
 
-// --- Budget page ---
-async function loadBudget() {
-  const [budgets, alerts, rep] = await Promise.all([
-    (await fetch("/api/budgets")).json(), (await fetch("/api/alerts?limit=50")).json(), (await fetch("/api/report")).json(),
-  ]);
-  $("budgetPage").innerHTML = budgets.map((b) => {
-    const pct = Math.min(100, (b.current_spend_usd / b.budget_limit_usd) * 100);
-    return `<div class="card"><h3>${b.workspace_id}</h3><b class="num">${b.current_spend_usd} / ${b.budget_limit_usd} USD</b>
-      <div class="bar"><div style="width:${pct}%"></div></div>
-      <p>Mốc: ${(b.triggered || []).join(", ") || "chưa có"} · Breaker: ${b.circuit_breaker_open ? pill("OPEN", "bad") : pill("đóng", "ok")}
-      ${b.circuit_breaker_open ? ` <button class="btn danger" id="brReset">Mở lại breaker</button>` : ""}</p></div>`;
-  }).join("");
-  const rb = $("brReset");
-  if (rb) rb.addEventListener("click", async () => {
-    if (!confirm("Mở lại circuit breaker cho ws_banking?")) return;
-    const r = await fetch("/api/breaker/reset", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ workspace: "ws_banking" }) });
-    if (!r.ok) alert("Lỗi: " + (await r.json()).error); else loadBudget();
-  });
-  $("alertsPage").innerHTML = `<table><thead><tr><th>Mức</th><th>Workspace</th><th class="n">Tỉ lệ</th><th>Thời điểm</th><th>Nội dung</th></tr></thead><tbody>` +
-    alerts.map((a) => `<tr><td>${pill(a.level, "warn")}</td><td>${a.workspace_id}</td><td class="n num">${a.ratio}</td><td>${fmtT(a.at)}</td><td>${a.message || a.reason || ""}</td></tr>`).join("") + `</tbody></table>`;
-  window._report = rep;
-}
+    // Update Top Header badges
+    if ($("cacheSavingsBadge")) $("cacheSavingsBadge").textContent = `${cacheHitPct}%`;
+    if ($("headerBreakerBadge")) {
+      const isBreakerOpen = allBudgets.some((bg) => bg.breaker_open) || b.breaker_open;
+      $("headerBreakerBadge").textContent = isBreakerOpen ? "NGẮT MẠCH" : "BÌNH THƯỜNG";
+      $("headerBreakerBadge").className = `badge ${isBreakerOpen ? "badge-danger" : "badge-success"}`;
+    }
 
-// --- Pricing + calculator ---
-function spanCost(u, r) {
-  const tU = u.input - u.cache_read;
-  return ((tU * r.uncached_input + u.cache_read * r.cache_read_input + (u.cache_write || 0) * r.cache_write_input + u.output * r.standard_output + (u.reasoning || 0) * r.reasoning_output) / 1e6);
-}
-async function loadPricing() {
-  const rows = await (await fetch("/api/pricing")).json();
-  $("pricingBox").innerHTML = `<table><thead><tr><th>ID</th><th>Provider</th><th>Pattern</th><th>Hiệu lực</th><th class="n">Uncached</th><th class="n">Cache đọc</th><th class="n">Output</th></tr></thead><tbody>` +
-    rows.map((p) => `<tr><td class="mono">${p._id}</td><td>${p.provider}</td><td class="mono">${p.model_pattern}</td><td>${(p.effective_from || "").slice(0, 10)} → ${p.effective_to ? p.effective_to.slice(0, 10) : "∞"}</td><td class="n num">${p.rates.uncached_input}</td><td class="n num">${p.rates.cache_read_input}</td><td class="n num">${p.rates.standard_output}</td></tr>`).join("") + `</tbody></table>`;
-  const q3 = rows.find((p) => p._id === "price_openai_gpt4o_q3");
-  if (q3) {
-    const c = spanCost({ input: 2100, cache_read: 1536, output: 420, cache_write: 0, reasoning: 0 }, q3.rates);
-    $("calcBox").innerHTML = `Case C1 với giá Q3: <b class="num">${c.toFixed(5)} USD</b> (kỳ vọng 0.00753) — ${Math.abs(c - 0.00753) < 1e-5 ? pill("KHỚP", "ok") : pill("LỆCH", "bad")}`;
+    // 1. KPI Cards (6 comprehensive metric cards)
+    $("kpis").innerHTML = [
+      { title: "Tổng số Traces", val: (c.traces ?? 0).toLocaleString(), sub: "Phiên hội thoại & chuỗi tác vụ" },
+      { title: "Tổng số Spans", val: (c.spans ?? 0).toLocaleString(), sub: `${c.completed ?? 0} hoàn tất · ${c.pending ?? 0} chờ` },
+      { title: "Tổng Chi phí LLM", val: "$" + fmt$(totalCostUsd), sub: `Từ ${(tok.input_tokens || 0).toLocaleString()} tokens` },
+      { title: "Tỷ lệ Cache Hit", val: `${cacheHitPct}%`, sub: `${(tok.cache_read_tokens || 0).toLocaleString()} tokens từ cache` },
+      { title: "Độ Tin cậy (Trust)", val: `${trustScorePct}%`, sub: `${health.flagged || 0} cờ / ${health.evaluated || 0} đã thẩm định` },
+      { title: "Cảnh báo Guardrail", val: (c.alerts ?? 0).toLocaleString(), sub: "Ngưỡng ngân sách & breaker" },
+    ]
+      .map(
+        (k) => `
+      <div class="kpi-card">
+        <div class="kpi-title">${k.title}</div>
+        <div class="kpi-value">${k.val}</div>
+        <div class="kpi-sub">${k.sub}</div>
+      </div>`
+      )
+      .join("");
+
+    // 2. Multi-Workspace Budget Box
+    $("budgetBox").innerHTML = `
+      <div style="display:flex; flex-direction:column; gap:12px;">
+        ${allBudgets
+          .map((bg) => {
+            const pct = Math.min(100, (bg.ratio || 0) * 100);
+            const barClass = pct >= 100 ? "danger" : pct >= 80 ? "warn" : "";
+            return `
+            <div style="background:var(--bg-subtle); border:1px solid var(--line); border-radius:var(--radius-sm); padding:10px 14px;">
+              <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:4px;">
+                <span class="mono font-semibold" style="font-size:13px; color:var(--ink);">${bg.workspace_id}</span>
+                <span class="badge ${bg.breaker_open ? "badge-danger" : "badge-success"}">${bg.breaker_open ? "NGẮT (OPEN)" : "BÌNH THƯỜNG"}</span>
+              </div>
+              <div style="display:flex; justify-content:space-between; align-items:baseline; font-size:12px;">
+                <span class="num font-semibold">$${bg.spend_usd} / $${bg.limit_usd} USD</span>
+                <span class="num font-semibold">${pct.toFixed(1)}%</span>
+              </div>
+              <div class="progress-bar" style="margin:6px 0;"><div class="progress-fill ${barClass}" style="width:${pct}%"></div></div>
+              <div style="font-size:11.5px; color:var(--muted);">
+                Ngưỡng đã chạm: <b>${(bg.triggered || []).join(", ") || "Chưa có"}</b>
+              </div>
+            </div>`;
+          })
+          .join("")}
+      </div>
+    `;
+
+    // 3. Health & Trust Score Box
+    const avgScore = health.avg_hallucination_score ?? 0;
+    const scoreColor = avgScore >= 0.7 ? "var(--danger)" : avgScore >= 0.3 ? "var(--warn)" : "var(--primary)";
+    $("healthBox").innerHTML = `
+      <div style="display:flex; flex-direction:column; gap:12px;">
+        <div style="display:flex; justify-content:space-between; align-items:center; padding:12px 14px; background:var(--bg-subtle); border:1px solid var(--line); border-radius:var(--radius-sm);">
+          <div>
+            <div style="font-size:11px; text-transform:uppercase; font-weight:700; color:var(--muted);">Chỉ số Tin cậy Hệ thống (Trust Score)</div>
+            <div style="font-size:26px; font-weight:700; color:var(--primary); line-height:1.2;">${trustScorePct}%</div>
+            <div style="font-size:11.5px; color:var(--muted); margin-top:2px;">Điểm NLI trung bình: <b style="color:${scoreColor};">${avgScore}</b> / 1.0 (Ngưỡng an toàn &lt; 0.3)</div>
+          </div>
+          <div style="text-align:right;">
+            <span class="badge ${health.flagged > 0 ? "badge-danger" : "badge-success"}" style="font-size:12px;">
+              ${health.flagged > 0 ? `⚑ ${health.flagged} Ảo giác` : "✓ 100% An toàn"}
+            </span>
+          </div>
+        </div>
+
+        <div style="display:grid; grid-template-columns: 1fr 1fr; gap:10px;">
+          <div style="padding:10px 12px; background:var(--bg-subtle); border:1px solid var(--line); border-radius:var(--radius-sm);">
+            <div style="font-size:11px; color:var(--muted); text-transform:uppercase; font-weight:600;">Đã thẩm định qua NLI</div>
+            <div style="font-size:18px; font-weight:700;" class="num">${health.evaluated ?? 0} spans</div>
+            <div style="font-size:11px; color:var(--muted);">${c.spans > 0 ? ((health.evaluated / c.spans) * 100).toFixed(0) : 0}% tổng lưu lượng</div>
+          </div>
+          <div style="padding:10px 12px; background:var(--bg-subtle); border:1px solid var(--line); border-radius:var(--radius-sm);">
+            <div style="font-size:11px; color:var(--muted); text-transform:uppercase; font-weight:600;">Trace bị cờ ảo giác</div>
+            <div style="font-size:18px; font-weight:700; color:${c.hallucination_traces > 0 ? "var(--danger)" : "var(--primary)"};" class="num">
+              ${c.hallucination_traces ?? 0}
+            </div>
+            <div style="font-size:11px; color:var(--muted);">${c.hallucination_traces > 0 ? "Cần người dùng review" : "Không phát hiện lỗi"}</div>
+          </div>
+        </div>
+      </div>
+    `;
+
+    // 4. Top Expensive Traces
+    $("topBox").innerHTML = `
+      <table>
+        <thead>
+          <tr>
+            <th>Trace ID</th>
+            <th>Workspace</th>
+            <th class="n">Chi phí</th>
+            <th>Trạng thái</th>
+          </tr>
+        </thead>
+        <tbody>
+          ${
+            overviewData.top_traces && overviewData.top_traces.length
+              ? overviewData.top_traces
+                  .map(
+                    (t) => `
+                <tr data-trace="${t._id}">
+                  <td class="mono font-semibold" style="color:var(--primary);">${t._id}</td>
+                  <td>${t.workspace_id || "-"}</td>
+                  <td class="n num font-semibold text-emerald">$${fmt$(t.total_cost_usd)}</td>
+                  <td>${statusPill(t.status)}</td>
+                </tr>`
+                  )
+                  .join("")
+              : `<tr><td colspan="4"><div class="empty-state">Chưa có trace nào.</div></td></tr>`
+          }
+        </tbody>
+      </table>`;
+
+    document.querySelectorAll("#topBox tr[data-trace]").forEach((r) =>
+      r.addEventListener("click", () => openTrace(r.dataset.trace))
+    );
+
+    // 5. Recent Alerts Table
+    $("alertsBox").innerHTML = `
+      <table>
+        <thead>
+          <tr>
+            <th>Mức độ</th>
+            <th>Workspace</th>
+            <th class="n">Tỷ lệ</th>
+            <th>Thời điểm</th>
+            <th>Thông điệp</th>
+          </tr>
+        </thead>
+        <tbody>
+          ${
+            overviewData.recent_alerts && overviewData.recent_alerts.length
+              ? overviewData.recent_alerts
+                  .map(
+                    (a) => `
+                <tr>
+                  <td>${pill(a.level, a.level === "CIRCUIT_BREAKER" ? "danger" : "warning")}</td>
+                  <td class="mono">${a.workspace_id || "-"}</td>
+                  <td class="n num">${a.ratio != null ? (Number(a.ratio) * 100).toFixed(1) + "%" : "-"}</td>
+                  <td>${fmtT(a.at)}</td>
+                  <td>${a.message || a.reason || "-"}</td>
+                </tr>`
+                  )
+                  .join("")
+              : `<tr><td colspan="5"><div class="empty-state">Không có cảnh báo nào — hệ thống đang hoạt động an toàn.</div></td></tr>`
+          }
+        </tbody>
+      </table>`;
+
+    // 6. Render Model Report Table
+    renderReportTable(reportData);
+
+    // 7. Render All 4 Charts
+    renderCharts(reportData, overviewData);
+
+    refreshIcons();
+  } catch (err) {
+    showToast("Lỗi tải tổng quan: " + err.message, "error");
   }
 }
 
-// --- Realtime SSE: trang dang mo tu tai khi DB thay doi (debounce 2s) ---
-let _rtTimer = null;
-function activePage() {
-  const b = document.querySelector(".nav button.active");
-  return b ? b.dataset.page : "overview";
-}
-function refreshActive() {
-  if ($("drawer").classList.contains("open")) return;
-  loadPage(activePage());
-}
-function connectSSE() {
-  const es = new EventSource("/api/events");
-  es.onopen = () => { $("live").className = "live on"; $("live").querySelector("span").textContent = "realtime: trực tiếp"; };
-  es.onerror = () => { $("live").className = "live"; $("live").querySelector("span").textContent = "realtime: đang nối lại…"; };
-  const kick = () => { if (_rtTimer) return; _rtTimer = setTimeout(() => { _rtTimer = null; refreshActive(); }, 2000); };
-  es.addEventListener("span", kick);
-  es.addEventListener("tick", kick);
-}
-function loadPage(p) {
-  ({ overview: loadOverview, traces: loadTraces, hal: loadHal, budget: loadBudget, pricing: loadPricing, live: loadLive })[p]();
+if ($("btnRefreshOverview")) {
+  $("btnRefreshOverview").addEventListener("click", () => {
+    loadOverview();
+    showToast("Đã làm mới dữ liệu tổng quan", "info");
+  });
 }
 
-// --- Live: bat session OpenCode dang chay ---
+function renderReportTable(rows) {
+  const container = $("reportTableBox");
+  if (!container) return;
+  if (!rows || !rows.length) {
+    container.innerHTML = `<div class="empty-state">Chưa có dữ liệu thống kê từ aggregation pipeline. Chạy demo để sinh dữ liệu.</div>`;
+    return;
+  }
+  container.innerHTML = `
+    <table>
+      <thead>
+        <tr>
+          <th>Mô hình (Model)</th>
+          <th class="n">Lượt gọi</th>
+          <th class="n">Tổng chi phí</th>
+          <th class="n">P50 Latency</th>
+          <th class="n">P95 Latency</th>
+          <th class="n">P99 Latency</th>
+          <th class="n">P50 TTFT</th>
+        </tr>
+      </thead>
+      <tbody>
+        ${rows
+          .map(
+            (r) => `
+          <tr>
+            <td class="mono font-semibold">${r.model || "default"}</td>
+            <td class="n num">${(r.total_calls || 0).toLocaleString()}</td>
+            <td class="n num font-semibold text-emerald">$${fmt$(r.total_cost_usd)}</td>
+            <td class="n num">${r.latency_p50_ms != null ? r.latency_p50_ms + " ms" : "-"}</td>
+            <td class="n num">${r.latency_p95_ms != null ? r.latency_p95_ms + " ms" : "-"}</td>
+            <td class="n num">${r.latency_p99_ms != null ? r.latency_p99_ms + " ms" : "-"}</td>
+            <td class="n num">${r.ttft_p50_ms != null ? r.ttft_p50_ms + " ms" : "-"}</td>
+          </tr>`
+          )
+          .join("")}
+      </tbody>
+    </table>`;
+}
+
+function renderCharts(rep, overviewData) {
+  if (!rep) return;
+  overviewData = overviewData || window._overviewData || {};
+  const isDark = document.documentElement.dataset.theme === "dark";
+  const textColor = isDark ? "#cbd5e1" : "#475569";
+  const gridColor = isDark ? "#27272a" : "#f1f5f9";
+  const tok = overviewData.token_economics || {};
+  const workload = overviewData.workload || [];
+
+  // Check if Chart.js is loaded
+  if (typeof Chart === "undefined") {
+    const latFall = $("tableLatencyFallback");
+    const costFall = $("tableCostFallback");
+    if (latFall) {
+      latFall.style.display = "block";
+      latFall.innerHTML = `<table><thead><tr><th>Model</th><th>P50</th><th>P95</th><th>P99</th></tr></thead><tbody>` +
+        rep.map((r) => `<tr><td class="mono">${r.model}</td><td>${r.latency_p50_ms}ms</td><td>${r.latency_p95_ms}ms</td><td>${r.latency_p99_ms}ms</td></tr>`).join("") + `</tbody></table>`;
+    }
+    if (costFall) {
+      costFall.style.display = "block";
+      costFall.innerHTML = `<table><thead><tr><th>Model</th><th>Chi phí</th><th>Lượt gọi</th></tr></thead><tbody>` +
+        rep.map((r) => `<tr><td class="mono">${r.model}</td><td>$${fmt$(r.total_cost_usd)}</td><td>${r.total_calls}</td></tr>`).join("") + `</tbody></table>`;
+    }
+    return;
+  }
+
+  // 1. Latency Chart (chartLatency)
+  const ctxLat = $("chartLatency");
+  if (ctxLat) {
+    if (_chartLatency) _chartLatency.destroy();
+    const labels = rep.map((r) => r.model || "unknown");
+    _chartLatency = new Chart(ctxLat, {
+      type: "bar",
+      data: {
+        labels: labels,
+        datasets: [
+          { label: "TTFT P50", data: rep.map((r) => r.ttft_p50_ms || 0), backgroundColor: "#38bdf8", borderRadius: 4 },
+          { label: "Latency P50", data: rep.map((r) => r.latency_p50_ms || 0), backgroundColor: "#10b981", borderRadius: 4 },
+          { label: "Latency P95", data: rep.map((r) => r.latency_p95_ms || 0), backgroundColor: "#f59e0b", borderRadius: 4 },
+          { label: "Latency P99", data: rep.map((r) => r.latency_p99_ms || 0), backgroundColor: "#ef4444", borderRadius: 4 },
+        ],
+      },
+      options: {
+        responsive: true,
+        maintainAspectRatio: false,
+        plugins: {
+          legend: { labels: { color: textColor, boxWidth: 10, font: { size: 10.5 } } },
+          tooltip: {
+            callbacks: {
+              label: (ctx) => `${ctx.dataset.label}: ${Number(ctx.raw).toLocaleString()} ms (${(Number(ctx.raw) / 1000).toFixed(2)}s)`,
+            },
+          },
+        },
+        scales: {
+          x: {
+            ticks: {
+              color: textColor,
+              font: { size: 10.5 },
+              callback: function (val, index) {
+                const raw = labels[index] || "";
+                return raw.length > 25 ? raw.split("/").pop() : raw;
+              },
+            },
+            grid: { display: false },
+          },
+          y: {
+            ticks: {
+              color: textColor,
+              font: { size: 10.5 },
+              callback: (val) => (val >= 1000 ? (val / 1000).toFixed(1) + "s" : val + "ms"),
+            },
+            grid: { color: gridColor },
+          },
+        },
+      },
+    });
+  }
+
+  // 2. Tokens Composition Doughnut Chart (chartTokens)
+  const ctxTok = $("chartTokens");
+  if (ctxTok) {
+    if (_chartTokens) _chartTokens.destroy();
+    const tokLabels = ["Cache Read Hit", "Uncached Input", "Output Tokens", "Reasoning"];
+    const tokData = [
+      tok.cache_read_tokens || 0,
+      tok.uncached_tokens || 0,
+      tok.output_tokens || 0,
+      tok.reasoning_tokens || 0,
+    ];
+    _chartTokens = new Chart(ctxTok, {
+      type: "doughnut",
+      data: {
+        labels: tokLabels,
+        datasets: [
+          {
+            data: tokData,
+            backgroundColor: ["#10b981", "#3b82f6", "#8b5cf6", "#64748b"],
+            borderWidth: 0,
+          },
+        ],
+      },
+      options: {
+        responsive: true,
+        maintainAspectRatio: false,
+        cutout: "62%",
+        plugins: {
+          legend: { position: "bottom", labels: { color: textColor, boxWidth: 10, font: { size: 10.5 } } },
+          tooltip: {
+            callbacks: {
+              label: (ctx) => {
+                const total = tokData.reduce((a, b) => a + b, 0) || 1;
+                const pct = ((ctx.raw / total) * 100).toFixed(1);
+                return `${ctx.label}: ${Number(ctx.raw).toLocaleString()} tokens (${pct}%)`;
+              },
+            },
+          },
+        },
+      },
+    });
+  }
+
+  // 3. Agent Workload Distribution Chart (chartWorkload)
+  const ctxWorkload = $("chartWorkload");
+  if (ctxWorkload) {
+    if (_chartWorkload) _chartWorkload.destroy();
+    const wlLabels = workload.map((w) => `${w._id || "SPAN"}`);
+    const wlData = workload.map((w) => w.count || 0);
+    _chartWorkload = new Chart(ctxWorkload, {
+      type: "doughnut",
+      data: {
+        labels: wlLabels,
+        datasets: [
+          {
+            data: wlData,
+            backgroundColor: ["#f59e0b", "#8b5cf6", "#3b82f6", "#10b981"],
+            borderWidth: 0,
+          },
+        ],
+      },
+      options: {
+        responsive: true,
+        maintainAspectRatio: false,
+        cutout: "62%",
+        plugins: {
+          legend: { position: "bottom", labels: { color: textColor, boxWidth: 10, font: { size: 10.5 } } },
+          tooltip: {
+            callbacks: {
+              label: (ctx) => {
+                const total = wlData.reduce((a, b) => a + b, 0) || 1;
+                const pct = ((ctx.raw / total) * 100).toFixed(1);
+                return `${ctx.label}: ${ctx.raw} lượt gọi (${pct}%)`;
+              },
+            },
+          },
+        },
+      },
+    });
+  }
+
+  // 4. Cost Distribution Chart (chartCost)
+  const ctxCost = $("chartCost");
+  if (ctxCost) {
+    if (_chartCost) _chartCost.destroy();
+    const labels = rep.map((r) => r.model || "unknown");
+    _chartCost = new Chart(ctxCost, {
+      type: "bar",
+      data: {
+        labels: labels,
+        datasets: [
+          { label: "Chi phí ($ USD)", data: rep.map((r) => r.total_cost_usd || 0), backgroundColor: "#10b981", yAxisID: "y", borderRadius: 4 },
+          { label: "Số cuộc gọi", data: rep.map((r) => r.total_calls || 0), backgroundColor: "#8b5cf6", yAxisID: "y1", borderRadius: 4 },
+        ],
+      },
+      options: {
+        responsive: true,
+        maintainAspectRatio: false,
+        plugins: {
+          legend: { labels: { color: textColor, boxWidth: 10, font: { size: 10.5 } } },
+          tooltip: {
+            callbacks: {
+              label: (ctx) => {
+                if (ctx.datasetIndex === 0) return `Chi phí: $${Number(ctx.raw).toFixed(5)} USD`;
+                return `Lượt gọi: ${Number(ctx.raw).toLocaleString()} cuộc gọi`;
+              },
+            },
+          },
+        },
+        scales: {
+          x: {
+            ticks: {
+              color: textColor,
+              font: { size: 10.5 },
+              callback: function (val, index) {
+                const raw = labels[index] || "";
+                return raw.length > 25 ? raw.split("/").pop() : raw;
+              },
+            },
+            grid: { display: false },
+          },
+          y: {
+            type: "linear",
+            position: "left",
+            ticks: {
+              color: textColor,
+              font: { size: 10.5 },
+              callback: (val) => "$" + Number(val).toFixed(4),
+            },
+            grid: { color: gridColor },
+          },
+          y1: {
+            type: "linear",
+            position: "right",
+            ticks: {
+              color: textColor,
+              font: { size: 10.5 },
+              callback: (val) => val.toLocaleString() + " calls",
+            },
+            grid: { display: false },
+          },
+        },
+      },
+    });
+  }
+}
+
+// --- Traces & Waterfall Gantt Chart ---
+async function loadTraces() {
+  const p = new URLSearchParams({
+    workspace: $("fWorkspace").value.trim(),
+    tag: $("fTag").value.trim(),
+    status: $("fStatus").value,
+    limit: 50,
+  });
+
+  $("traceBox").innerHTML = `<div class="loading-state">Đang tải danh sách traces…</div>`;
+
+  try {
+    const rows = await (await fetch("/api/traces?" + p)).json();
+    if (!rows.length) {
+      $("traceBox").innerHTML = `<div class="empty-state">Không có trace nào khớp với điều kiện lọc.</div>`;
+      return;
+    }
+
+    $("traceBox").innerHTML = `
+      <table>
+        <thead>
+          <tr>
+            <th>Trace ID</th>
+            <th>Workspace</th>
+            <th>Thẻ (Tags)</th>
+            <th class="n">Thời lượng</th>
+            <th class="n">Chi phí</th>
+            <th>Trạng thái</th>
+            <th>Ảo giác</th>
+            <th>Bắt đầu</th>
+          </tr>
+        </thead>
+        <tbody>
+          ${rows
+            .map(
+              (t) => `
+            <tr data-trace="${t._id}">
+              <td class="mono font-semibold" style="color:var(--primary);">${t._id}</td>
+              <td class="mono">${t.workspace_id || "-"}</td>
+              <td>${(t.tags || []).map((tag) => `<span class="badge badge-neutral">${tag}</span>`).join(" ")}</td>
+              <td class="n num">${t.duration_ms != null ? t.duration_ms + " ms" : "-"}</td>
+              <td class="n num font-semibold text-emerald">$${fmt$(t.total_cost_usd)}</td>
+              <td>${statusPill(t.status)}</td>
+              <td>${flagPill(t.has_hallucination)}</td>
+              <td>${fmtT(t.start_time)}</td>
+            </tr>`
+            )
+            .join("")}
+        </tbody>
+      </table>`;
+
+    document.querySelectorAll("#traceBox tr[data-trace]").forEach((r) =>
+      r.addEventListener("click", () => openTrace(r.dataset.trace))
+    );
+    refreshIcons();
+  } catch (err) {
+    showToast("Lỗi tải traces: " + err.message, "error");
+  }
+}
+
+$("fGo").addEventListener("click", loadTraces);
+$("fReset").addEventListener("click", () => {
+  $("fWorkspace").value = "";
+  $("fTag").value = "";
+  $("fStatus").value = "";
+  loadTraces();
+});
+
+// --- Waterfall Gantt Viewer & Split Inspector ---
+let _currentTrace = null;
+let _currentSpans = [];
+let _activeSpan = null;
+let _currentTab = "io";
+
+async function openTrace(id) {
+  const ov = $("waterfallOverlay");
+  if (!ov) return;
+  ov.style.display = "flex";
+
+  $("wfTree").innerHTML = `<div class="loading-state">Đang nạp dữ liệu Waterfall cho ${id}…</div>`;
+  $("inspectorBody").innerHTML = `<div class="empty-inspector"><span>Đang nạp thông tin span…</span></div>`;
+
+  try {
+    const d = await (await fetch("/api/trace/" + encodeURIComponent(id))).json();
+    if (d.error) {
+      showToast("Lỗi nạp trace: " + d.error, "error");
+      ov.style.display = "none";
+      return;
+    }
+    _currentTrace = d.trace;
+    _currentSpans = d.spans || [];
+    renderWaterfall(_currentTrace, _currentSpans);
+    history.replaceState(null, null, `#trace/${encodeURIComponent(id)}`);
+  } catch (err) {
+    showToast("Lỗi tải trace: " + err.message, "error");
+    ov.style.display = "none";
+  }
+}
+
+function closeWaterfall() {
+  const ov = $("waterfallOverlay");
+  if (ov) ov.style.display = "none";
+  _currentTrace = null;
+  _currentSpans = [];
+  _activeSpan = null;
+  history.replaceState(null, null, "#traces");
+}
+
+$("btnCloseWaterfall").addEventListener("click", closeWaterfall);
+$("btnCopyTraceId").addEventListener("click", () => {
+  if (_currentTrace && _currentTrace._id) {
+    navigator.clipboard.writeText(_currentTrace._id);
+    showToast("Đã sao chép Trace ID: " + _currentTrace._id, "success");
+  }
+});
+
+// Inspector tabs navigation
+$("inspectorTabs").addEventListener("click", (e) => {
+  const b = e.target.closest("button");
+  if (!b || !b.dataset.tab) return;
+  document.querySelectorAll("#inspectorTabs .tab-btn").forEach((x) => x.classList.remove("active"));
+  b.classList.add("active");
+  _currentTab = b.dataset.tab;
+  if (_activeSpan) renderInspectorTab(_activeSpan, _currentTab);
+});
+
+let _wfScale = "smart";
+
+function setupWaterfallScaleControls() {
+  const modeContainer = $("wfScaleMode");
+  if (!modeContainer) return;
+  modeContainer.addEventListener("click", (e) => {
+    const b = e.target.closest("button");
+    if (!b || !b.dataset.scale) return;
+    _wfScale = b.dataset.scale;
+    document.querySelectorAll("#wfScaleMode .segment-btn").forEach((x) => x.classList.remove("active"));
+    b.classList.add("active");
+    if (_currentTrace && _currentSpans) {
+      renderWaterfall(_currentTrace, _currentSpans);
+    }
+  });
+}
+setupWaterfallScaleControls();
+
+function renderWaterfall(trace, spans) {
+  $("wfTraceId").textContent = trace._id;
+  $("wfStatusBadge").textContent = (trace.status || "OK").toUpperCase();
+  $("wfStatusBadge").className = `badge ${trace.status === "success" || trace.status === "OK" ? "badge-success" : "badge-danger"}`;
+  $("wfWorkspace").textContent = trace.workspace_id || "-";
+  $("wfDuration").textContent = (trace.duration_ms || 0).toLocaleString() + " ms";
+  $("wfCost").textContent = "$" + fmt$(trace.total_cost_usd);
+  $("wfSpanCount").textContent = spans.length;
+
+  if ($("wfHalBadge")) {
+    $("wfHalBadge").style.display = trace.has_hallucination ? "inline-flex" : "none";
+  }
+
+  const totalDur = Math.max(1, trace.duration_ms || 1);
+  const traceStart = new Date(trace.start_time).getTime();
+  const totalExecutionDur = Math.max(1, spans.reduce((acc, s) => acc + (s.duration_ms || 0), 0));
+
+  // Sync scale toggle buttons
+  document.querySelectorAll("#wfScaleMode .segment-btn").forEach((b) => {
+    b.classList.toggle("active", b.dataset.scale === _wfScale);
+  });
+
+  // Update ruler
+  if (_wfScale === "smart") {
+    $("wfRulerMid").textContent = "Active: " + (totalExecutionDur / 1000).toFixed(1) + "s";
+    $("wfRulerEnd").textContent = "Phiên: " + (totalDur / 1000).toFixed(1) + "s";
+  } else {
+    $("wfRulerMid").textContent = Math.round(totalDur / 2).toLocaleString() + " ms";
+    $("wfRulerEnd").textContent = totalDur.toLocaleString() + " ms";
+  }
+
+  // Build tree rows
+  let runningExecOffset = 0;
+
+  $("wfTree").innerHTML = spans
+    .map((s, idx) => {
+      const spanStart = new Date(s.start_time).getTime();
+      const offsetMs = Math.max(0, spanStart - traceStart);
+      const spanDur = s.duration_ms || 0;
+
+      let leftPct = 0;
+      let widthPct = 0;
+
+      if (_wfScale === "smart") {
+        // Smart scale: Space spans proportionally across execution time with minimum 4% bar width
+        const durShare = spanDur / totalExecutionDur;
+        leftPct = Math.min(94, (runningExecOffset / totalExecutionDur) * 88);
+        widthPct = Math.max(4.0, Math.min(100 - leftPct, durShare * 88));
+        runningExecOffset += spanDur;
+      } else {
+        // Real scale: 100% exact time
+        leftPct = Math.min(96, (offsetMs / totalDur) * 100);
+        widthPct = Math.max(1.5, Math.min(100 - leftPct, (spanDur / totalDur) * 100));
+      }
+
+      const kindClass = (s.span_kind || "span").toLowerCase();
+      const depthIndent = (s._depth || 0) * 14;
+      const hasHal = s.evaluations && s.evaluations.hallucination && s.evaluations.hallucination.flag;
+      const durText = spanDur >= 1000 ? (spanDur / 1000).toFixed(2) + "s" : spanDur + "ms";
+
+      return `
+      <div class="wf-span-row" data-span-id="${s._id}" data-idx="${idx}">
+        <span class="wf-span-idx">#${idx + 1}</span>
+        <div class="wf-span-info" style="padding-left: ${depthIndent}px;">
+          ${kindPill(s.span_kind)}
+          <span class="wf-span-name" title="${s._id}">${s.operation_name || s._id}</span>
+          ${hasHal ? '<span class="badge badge-danger" title="Phát hiện ảo giác">⚑</span>' : ""}
+        </div>
+        <div class="wf-gantt-track">
+          <div class="wf-gantt-bar ${kindClass}" style="left:${leftPct.toFixed(2)}%; width:${widthPct.toFixed(2)}%;" title="Offset: ${offsetMs}ms · Duration: ${spanDur}ms">
+            ${widthPct > 6 ? `<span style="font-size:9.5px; opacity:0.95;">${durText}</span>` : ""}
+          </div>
+        </div>
+        <div class="wf-span-metrics">
+          <span class="num">${durText}</span>
+          <span class="num text-emerald" style="margin-left:6px;">${s.cost_usd != null ? "$" + fmt$(s.cost_usd) : ""}</span>
+        </div>
+      </div>`;
+    })
+    .join("");
+
+  document.querySelectorAll(".wf-span-row").forEach((row) => {
+    row.addEventListener("click", () => {
+      document.querySelectorAll(".wf-span-row").forEach((r) => r.classList.remove("active"));
+      row.classList.add("active");
+      const span = spans[Number(row.dataset.idx)];
+      _activeSpan = span;
+      renderInspectorTab(span, _currentTab);
+    });
+  });
+
+  // Automatically select first span
+  if (spans.length > 0) {
+    const firstRow = document.querySelector('.wf-span-row[data-idx="0"]');
+    if (firstRow) firstRow.click();
+  }
+
+  refreshIcons();
+}
+
+function renderInspectorTab(span, tab) {
+  const container = $("inspectorBody");
+  if (!container || !span) return;
+
+  if (tab === "io") {
+    container.innerHTML = renderIoChat(span);
+    const copyBtn = $("btnCopySpanId");
+    if (copyBtn) {
+      copyBtn.addEventListener("click", () => {
+        navigator.clipboard.writeText(span._id);
+        showToast("Đã sao chép Span ID: " + span._id, "success");
+      });
+    }
+  } else if (tab === "cost") {
+    const tokens = span.usage || span.token_counts || {};
+    const input = tokens.input_tokens ?? tokens.input ?? 0;
+    const cacheRead = tokens.cache_read_tokens ?? tokens.cache_read ?? 0;
+    const cacheWrite = tokens.cache_write_tokens ?? tokens.cache_write ?? 0;
+    const output = tokens.output_tokens ?? tokens.output ?? 0;
+    const reasoning = tokens.reasoning_tokens ?? tokens.reasoning ?? 0;
+    const uncached = Math.max(0, input - cacheRead);
+
+    // Tìm quy tắc giá phù hợp theo pricing_id hoặc model
+    const model = span.model_config ? span.model_config.response_model || span.model_config.request_model || "" : "";
+    let matchedRule = null;
+    if (_pricingRows && _pricingRows.length) {
+      if (span.pricing_id) {
+        matchedRule = _pricingRows.find((r) => r._id === span.pricing_id);
+      }
+      if (!matchedRule && model) {
+        matchedRule = _pricingRows.find((r) => {
+          try {
+            return new RegExp(r.model_pattern).test(model);
+          } catch {
+            return false;
+          }
+        });
+      }
+    }
+
+    const rates = matchedRule ? matchedRule.rates : null;
+    const rUncached = rates ? rates.uncached_input : "R_uncached";
+    const rCache = rates ? rates.cache_read_input : "R_cache";
+    const rOutput = rates ? rates.standard_output : "R_output";
+
+    const costUncached = rates ? ((uncached * rates.uncached_input) / 1e6).toFixed(5) : null;
+    const costCache = rates ? ((cacheRead * rates.cache_read_input) / 1e6).toFixed(5) : null;
+    const costOutput = rates ? ((output * rates.standard_output) / 1e6).toFixed(5) : null;
+
+    container.innerHTML = `
+      <div class="inspector-section">
+        <div class="inspector-title">Tổng Chi phí Span (Span Cost)</div>
+        <div style="font-size:26px; font-weight:700;" class="num text-emerald">$${fmt$(span.cost_usd)} USD</div>
+        <div style="font-size:12px; color:var(--muted); margin-top:4px;">Tính theo công thức cache-aware OTel GenAI (Non-double-counting)</div>
+      </div>
+
+      <div class="inspector-section">
+        <div class="inspector-title">Phân tích Phân bổ Tokens</div>
+        <table class="token-breakdown-table">
+          <thead>
+            <tr>
+              <th>Loại Token</th>
+              <th class="n">Số lượng</th>
+              <th class="n">Ghi chú</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr>
+              <td>Input Không Cache (T_uncached)</td>
+              <td class="n num font-semibold">${uncached.toLocaleString()}</td>
+              <td class="n">input - cache_read</td>
+            </tr>
+            <tr>
+              <td>Cache Đọc (Cache Hit)</td>
+              <td class="n num text-emerald font-semibold">${cacheRead.toLocaleString()}</td>
+              <td class="n">Được giảm giá 50%</td>
+            </tr>
+            <tr>
+              <td>Cache Ghi (Cache Write)</td>
+              <td class="n num">${cacheWrite.toLocaleString()}</td>
+              <td class="n">-</td>
+            </tr>
+            <tr>
+              <td>Output Chuẩn (Standard Output)</td>
+              <td class="n num font-semibold">${output.toLocaleString()}</td>
+              <td class="n">-</td>
+            </tr>
+            <tr>
+              <td>Reasoning Tokens</td>
+              <td class="n num">${reasoning.toLocaleString()}</td>
+              <td class="n">-</td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+
+      <div class="inspector-section">
+        <div class="inspector-title">Công thức Áp dụng (Mathematical Model)</div>
+        <div class="math-formula-card">
+          <div class="math-expr-wrap">
+            <div class="math-expr">
+              <span class="math-var">C<sub>span</sub></span>
+              <span class="math-eq">=</span>
+              <div class="math-fraction">
+                <div class="math-num">
+                  <span class="math-group">(<span class="math-term uncached">${uncached.toLocaleString()} &times; $${rUncached}</span>)</span>
+                  <span class="math-op">+</span>
+                  <span class="math-group">(<span class="math-term cached">${cacheRead.toLocaleString()} &times; $${rCache}</span>)</span>
+                  <span class="math-op">+</span>
+                  <span class="math-group">(<span class="math-term output">${output.toLocaleString()} &times; $${rOutput}</span>)</span>
+                </div>
+                <div class="math-den">1,000,000 (Quy đổi 1M Tokens)</div>
+              </div>
+              <span class="math-eq">=</span>
+              <span class="math-var" style="font-size:16px;">$${fmt$(span.cost_usd)}</span>
+            </div>
+          </div>
+
+          <div class="math-steps">
+            <div class="math-step-row">
+              <div class="math-step-label">
+                <span class="badge badge-chain">T_uncached</span>
+                <span>${input.toLocaleString()} (Input) - ${cacheRead.toLocaleString()} (Cache) = <b>${uncached.toLocaleString()}</b> tokens</span>
+              </div>
+              <span class="math-step-val">${costUncached ? `$${costUncached}` : `${uncached.toLocaleString()} t`}</span>
+            </div>
+            <div class="math-step-row">
+              <div class="math-step-label">
+                <span class="badge badge-success">Cache_read</span>
+                <span><b>${cacheRead.toLocaleString()}</b> tokens đọc từ đệm (được giảm 50% đơn giá)</span>
+              </div>
+              <span class="math-step-val text-emerald">${costCache ? `$${costCache}` : `${cacheRead.toLocaleString()} t`}</span>
+            </div>
+            <div class="math-step-row">
+              <div class="math-step-label">
+                <span class="badge badge-llm">Standard Output</span>
+                <span><b>${output.toLocaleString()}</b> tokens sinh ra</span>
+              </div>
+              <span class="math-step-val">${costOutput ? `$${costOutput}` : `${output.toLocaleString()} t`}</span>
+            </div>
+            ${
+              reasoning > 0
+                ? `
+            <div class="math-step-row">
+              <div class="math-step-label">
+                <span class="badge badge-neutral">Reasoning</span>
+                <span><b>${reasoning.toLocaleString()}</b> reasoning tokens</span>
+              </div>
+              <span class="math-step-val">${reasoning.toLocaleString()} t</span>
+            </div>`
+                : ""
+            }
+          </div>
+        </div>
+      </div>
+    `;
+  } else if (tab === "quality") {
+    const ev = span.evaluations || {};
+    const hal = ev.hallucination || {};
+    const rv = ev.reviewed || {};
+    const score = hal.score != null ? hal.score : 0;
+    const scorePct = Math.round(score * 100);
+    const scoreColor = score >= 0.7 ? "var(--danger)" : score >= 0.3 ? "var(--warn)" : "var(--ok)";
+
+    container.innerHTML = `
+      <div class="inspector-section">
+        <div class="inspector-title">Đánh giá Ảo giác (Hallucination Detection)</div>
+        <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:6px;">
+          <span>Điểm số Ảo giác (Score):</span>
+          <b class="num" style="font-size:18px; color:${scoreColor};">${score.toFixed(3)} (${scorePct}%)</b>
+        </div>
+        <div class="progress-bar"><div class="progress-fill" style="width:${scorePct}%; background:${scoreColor};"></div></div>
+        <div style="margin-top:8px;">
+          Trạng thái cờ: ${hal.flag ? pill("CÓ ẢO GIÁC (FLAGGED)", "danger") : pill("BÌNH THƯỜNG", "success")}
+        </div>
+      </div>
+
+      <div class="inspector-section">
+        <div class="inspector-title">Giải trình của LLM-Judge (Judge Rationale)</div>
+        <div class="message-bubble">${escapeHtml(ev.judge_rationale || "Chưa có nhận xét từ judge mô hình.")}</div>
+      </div>
+
+      <div class="inspector-section">
+        <div class="inspector-title">Thẩm định của Con người (Human Review)</div>
+        <p style="font-size:12.5px; color:var(--muted); margin-bottom:10px;">
+          Trạng thái hiện tại: <b>${rv.verdict ? (rv.verdict === "confirmed" ? "ĐÃ XÁC NHẬN" : "ĐÃ BÁC BỎ") : "CHƯA DUYỆT"}</b>
+          ${rv.reviewed_at ? ` · lúc ${fmtT(rv.reviewed_at)}` : ""}
+        </p>
+        <div style="display:flex; gap:10px;">
+          <button class="btn btn-primary btn-sm" id="btnConfirmHal">Xác nhận Ảo giác (Đúng)</button>
+          <button class="btn btn-outline btn-sm" id="btnDismissHal">Bác bỏ (Sai - False Positive)</button>
+        </div>
+      </div>
+    `;
+
+    $("btnConfirmHal").addEventListener("click", () => reviewSpan(span._id, "confirmed"));
+    $("btnDismissHal").addEventListener("click", () => reviewSpan(span._id, "dismissed"));
+  } else if (tab === "json") {
+    container.innerHTML = `
+      <div class="inspector-section">
+        <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:8px;">
+          <div class="inspector-title" style="margin:0;">Raw Span Document</div>
+          <button class="btn btn-outline btn-sm" id="btnCopySpanJson">Copy JSON</button>
+        </div>
+        <pre class="mono message-bubble" style="max-height:420px; overflow-y:auto;">${escapeHtml(JSON.stringify(span, null, 2))}</pre>
+      </div>
+    `;
+    $("btnCopySpanJson").addEventListener("click", () => {
+      navigator.clipboard.writeText(JSON.stringify(span, null, 2));
+      showToast("Đã sao chép Span JSON vào clipboard", "success");
+    });
+  }
+
+  refreshIcons();
+}
+
+function renderIoChat(span) {
+  let html = `
+    <div class="inspector-section">
+      <div class="inspector-title" style="display:flex; justify-content:space-between; align-items:center;">
+        <span>Span ID: <span class="mono" style="color:var(--primary); font-weight:700;">${span._id}</span></span>
+        <button class="btn btn-outline btn-sm" id="btnCopySpanId" title="Copy Span ID">
+          <i data-lucide="copy" class="btn-icon"></i>
+          <span>Copy ID</span>
+        </button>
+      </div>
+      <div style="display:flex; gap:8px; margin-top:8px; flex-wrap:wrap;">
+        ${kindPill(span.span_kind)}
+        <span class="badge badge-neutral mono font-semibold">${span.model_config ? span.model_config.response_model || span.model_config.request_model || "model" : "default"}</span>
+        <span class="badge badge-neutral">${span.duration_ms != null ? (span.duration_ms >= 1000 ? (span.duration_ms / 1000).toFixed(2) + "s" : span.duration_ms + " ms") : "-"}</span>
+        ${span.cost_usd != null ? `<span class="badge badge-success font-semibold">$${fmt$(span.cost_usd)}</span>` : ""}
+      </div>
+    </div>
+  `;
+
+  html += `<div class="chat-thread">`;
+
+  // 1. Parse and render input messages
+  const inp = span.io?.input;
+  if (inp) {
+    if (Array.isArray(inp.messages)) {
+      inp.messages.forEach((m, i) => {
+        const role = m.role || "user";
+        const content = typeof m.content === "string" ? m.content : JSON.stringify(m.content, null, 2);
+        const icon = role === "user" ? "user" : role === "system" ? "settings" : role === "assistant" ? "bot" : "wrench";
+        const roleLabel = role === "user" ? "Người dùng (User Prompt)" : role === "system" ? "System Prompt" : role === "assistant" ? "Trợ lý (Assistant)" : "Công cụ (Tool)";
+
+        html += `
+          <div class="chat-msg ${role}">
+            <div class="chat-msg-header">
+              <div class="chat-msg-author">
+                <i data-lucide="${icon}"></i>
+                <span>${roleLabel}</span>
+              </div>
+              <span class="mono" style="font-size:11px; color:var(--muted);">Tin nhắn #${i + 1}</span>
+            </div>
+            <div class="chat-msg-body">${formatMessageText(content)}</div>
+          </div>
+        `;
+      });
+    } else if (span.span_kind === "TOOL") {
+      html += `
+        <div class="chat-msg tool">
+          <div class="chat-msg-header">
+            <div class="chat-msg-author">
+              <i data-lucide="wrench"></i>
+              <span>Tham số đầu vào Công cụ (Tool Arguments)</span>
+            </div>
+          </div>
+          <div class="chat-msg-body">
+            <pre><code>${escapeHtml(typeof inp === "string" ? inp : JSON.stringify(inp, null, 2))}</code></pre>
+          </div>
+        </div>
+      `;
+    } else {
+      const txt = typeof inp === "string" ? inp : inp.prompt || JSON.stringify(inp, null, 2);
+      html += `
+        <div class="chat-msg user">
+          <div class="chat-msg-header">
+            <div class="chat-msg-author">
+              <i data-lucide="user"></i>
+              <span>Đầu vào (Input Context)</span>
+            </div>
+          </div>
+          <div class="chat-msg-body">${formatMessageText(txt)}</div>
+        </div>
+      `;
+    }
+  }
+
+  // 2. Parse and render output
+  const out = span.io?.output;
+  if (out) {
+    let outText = "";
+    let toolCalls = [];
+
+    if (typeof out === "string") {
+      outText = out;
+    } else if (out && typeof out === "object") {
+      outText = out.content || "";
+      if (Array.isArray(out.tool_calls)) {
+        toolCalls = out.tool_calls;
+      }
+      if (!outText && !toolCalls.length && out.result != null) {
+        outText = typeof out.result === "string" ? out.result : JSON.stringify(out.result, null, 2);
+      }
+      if (!outText && !toolCalls.length) {
+        outText = JSON.stringify(out, null, 2);
+      }
+    }
+
+    if (span.span_kind === "TOOL") {
+      html += `
+        <div class="chat-msg assistant">
+          <div class="chat-msg-header">
+            <div class="chat-msg-author">
+              <i data-lucide="check-circle-2"></i>
+              <span>Kết quả Thực thi Công cụ (Tool Execution Result)</span>
+            </div>
+          </div>
+          <div class="chat-msg-body">
+            <pre><code>${escapeHtml(outText)}</code></pre>
+          </div>
+        </div>
+      `;
+    } else {
+      html += `
+        <div class="chat-msg assistant">
+          <div class="chat-msg-header">
+            <div class="chat-msg-author">
+              <i data-lucide="bot"></i>
+              <span>Phản hồi Mô hình (Model Response)</span>
+            </div>
+            ${span.model_config?.response_model ? `<span class="badge badge-neutral mono">${span.model_config.response_model}</span>` : ""}
+          </div>
+          <div class="chat-msg-body">
+            ${outText ? formatMessageText(outText) : '<em style="color:var(--muted);">Không có nội dung văn bản</em>'}
+
+            ${toolCalls
+              .map((tc) => {
+                const fn = tc.function || tc;
+                const args = typeof fn.arguments === "string" ? fn.arguments : JSON.stringify(fn.arguments, null, 2);
+                return `
+                <div class="tool-call-card">
+                  <div class="tool-call-title">
+                    <i data-lucide="terminal"></i>
+                    <span>Gọi công cụ: <b>${escapeHtml(fn.name || tc.name || "function")}</b></span>
+                  </div>
+                  <div class="tool-call-args">${escapeHtml(args)}</div>
+                </div>
+              `;
+              })
+              .join("")}
+          </div>
+        </div>
+      `;
+    }
+  }
+
+  html += `</div>`;
+  return html;
+}
+
+function formatMessageText(text) {
+  if (!text) return "";
+  let clean = text;
+  if (clean.includes("\\n") && !clean.includes("\n")) {
+    try {
+      clean = clean.replace(/\\n/g, "\n");
+    } catch {}
+  }
+  const escaped = escapeHtml(clean);
+  return escaped.replace(/```([a-z0-9_-]*)\n([\s\S]*?)```/gi, (match, lang, code) => {
+    return `<pre><code class="language-${lang}">${code}</code></pre>`;
+  });
+}
+
+function refreshIcons() {
+  if (typeof lucide !== "undefined" && lucide.createIcons) {
+    try {
+      lucide.createIcons();
+    } catch {}
+  }
+}
+
+function escapeHtml(str) {
+  return String(str)
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;")
+    .replace(/'/g, "&#039;");
+}
+
+// --- Hallucinations Review Queue ---
+let _halFilter = "all";
+
+async function loadHal() {
+  $("halBox").innerHTML = `<div class="loading-state">Đang tải hàng đợi ảo giác…</div>`;
+  try {
+    const rows = await (await fetch("/api/hallucinations?limit=50")).json();
+
+    const filtered = rows.filter((s) => {
+      const rv = (s.evaluations && s.evaluations.reviewed && s.evaluations.reviewed.verdict) || null;
+      if (_halFilter === "pending") return rv == null;
+      if (_halFilter === "confirmed") return rv === "confirmed";
+      if (_halFilter === "dismissed") return rv === "dismissed";
+      return true;
+    });
+
+    if ($("halBadge")) {
+      const pendingCount = rows.filter((s) => !s.evaluations?.reviewed?.verdict).length;
+      $("halBadge").textContent = pendingCount;
+      $("halBadge").style.display = pendingCount > 0 ? "inline-block" : "none";
+    }
+
+    if (!filtered.length) {
+      $("halBox").innerHTML = `<div class="empty-state">Không có span nào trong danh mục "${_halFilter}".</div>`;
+      return;
+    }
+
+    $("halBox").innerHTML = `
+      <table>
+        <thead>
+          <tr>
+            <th>Span ID &amp; Trích đoạn Output</th>
+            <th class="n">Điểm Ảo giác</th>
+            <th>Giải trình Judge</th>
+            <th>Trạng thái Review</th>
+            <th class="n">Thao tác</th>
+          </tr>
+        </thead>
+        <tbody>
+          ${filtered
+            .map((s) => {
+              const h = (s.evaluations && s.evaluations.hallucination) || {};
+              const rv = (s.evaluations && s.evaluations.reviewed) || {};
+              const snippet = s.io && s.io.output ? (typeof s.io.output === "string" ? s.io.output : s.io.output.content || "") : "";
+              const rationale = s.evaluations && s.evaluations.judge_rationale ? s.evaluations.judge_rationale : "-";
+
+              return `
+              <tr>
+                <td>
+                  <a href="#" class="mono font-semibold" style="color:var(--primary);" data-open-trace="${s.trace_id}">${s._id}</a>
+                  <div style="font-size:12px; color:var(--muted); margin-top:4px; max-width:320px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap;">
+                    ${escapeHtml(snippet.slice(0, 80))}…
+                  </div>
+                </td>
+                <td class="n num font-semibold" style="color:${(h.score || 0) >= 0.7 ? "var(--danger)" : "var(--warn)"};">${(h.score || 0).toFixed(3)}</td>
+                <td style="max-width:280px; font-size:12px; color:var(--ink-secondary); line-height:1.4;">${escapeHtml(rationale.slice(0, 110))}…</td>
+                <td>${rv.verdict ? (rv.verdict === "confirmed" ? pill("XÁC NHẬN", "danger") : pill("BÁC BỎ", "success")) : pill("CHỜ DUYỆT", "warning")}</td>
+                <td class="n">
+                  <div style="display:flex; justify-content:flex-end; gap:6px;">
+                    <button class="btn btn-outline btn-sm" data-confirm-id="${s._id}" title="Xác nhận đúng ảo giác">Đúng</button>
+                    <button class="btn btn-outline btn-sm" data-dismiss-id="${s._id}" title="Bác bỏ (False Positive)">Sai</button>
+                  </div>
+                </td>
+              </tr>`;
+            })
+            .join("")}
+        </tbody>
+      </table>`;
+
+    document.querySelectorAll("#halBox [data-open-trace]").forEach((a) =>
+      a.addEventListener("click", (e) => {
+        e.preventDefault();
+        openTrace(a.dataset.openTrace);
+      })
+    );
+
+    document.querySelectorAll("#halBox [data-confirm-id]").forEach((btn) =>
+      btn.addEventListener("click", () => reviewSpan(btn.dataset.confirmId, "confirmed"))
+    );
+
+    document.querySelectorAll("#halBox [data-dismiss-id]").forEach((btn) =>
+      btn.addEventListener("click", () => reviewSpan(btn.dataset.dismissId, "dismissed"))
+    );
+    refreshIcons();
+  } catch (err) {
+    showToast("Lỗi nạp hàng đợi ảo giác: " + err.message, "error");
+  }
+}
+
+// Hallucination Segmented Filter Tabs
+$("halFilterTabs").addEventListener("click", (e) => {
+  const b = e.target.closest("button");
+  if (!b || !b.dataset.filter) return;
+  document.querySelectorAll("#halFilterTabs .segment-btn").forEach((x) => x.classList.remove("active"));
+  b.classList.add("active");
+  _halFilter = b.dataset.filter;
+  loadHal();
+});
+
+async function reviewSpan(spanId, verdict) {
+  const actionText = verdict === "confirmed" ? "Xác nhận có ảo giác" : "Bác bỏ cờ ảo giác (False positive)";
+  showConfirm(
+    "Xác nhận Thẩm định Ảo giác",
+    `Bạn có chắc chắn muốn đánh dấu <b>${actionText}</b> cho span <span class="mono">${spanId}</span>?`,
+    async () => {
+      try {
+        const r = await fetch("/api/review", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ span_id: spanId, verdict: verdict, note: "Thao tác từ Dashboard UI" }),
+        });
+        const res = await r.json();
+        if (!r.ok) {
+          showToast("Lỗi ghi nhận thẩm định: " + (res.error || "Không rõ"), "error");
+          return;
+        }
+        showToast(`Đã ghi nhận kết quả "${verdict}" cho ${spanId}`, "success");
+        loadHal();
+        if (_activeSpan && _activeSpan._id === spanId) {
+          _activeSpan.evaluations = _activeSpan.evaluations || {};
+          _activeSpan.evaluations.reviewed = { verdict, reviewed_at: new Date().toISOString() };
+          renderInspectorTab(_activeSpan, _currentTab);
+        }
+      } catch (err) {
+        showToast("Lỗi kết nối khi gửi thẩm định: " + err.message, "error");
+      }
+    }
+  );
+}
+
+// --- Budget & Circuit Breaker Guardrails ---
+async function loadBudget() {
+  $("budgetPage").innerHTML = `<div class="loading-state">Đang tải trạng thái ngân sách…</div>`;
+  $("alertsPage").innerHTML = `<div class="loading-state">Đang tải nhật ký cảnh báo…</div>`;
+
+  try {
+    const [budgets, alerts] = await Promise.all([
+      (await fetch("/api/budgets")).json(),
+      (await fetch("/api/alerts?limit=50")).json(),
+    ]);
+
+    $("budgetPage").innerHTML = budgets
+      .map((b) => {
+        const pct = Math.min(100, (b.current_spend_usd / b.budget_limit_usd) * 100);
+        const barClass = pct >= 100 ? "danger" : pct >= 80 ? "warn" : "";
+
+        return `
+        <div class="card" style="padding:18px;">
+          <div style="display:flex; justify-content:space-between; align-items:center;">
+            <h3 class="mono font-semibold" style="margin:0; font-size:16px;">${b.workspace_id}</h3>
+            ${b.circuit_breaker_open ? pill("CIRCUIT BREAKER: NGẮT", "danger") : pill("BÌNH THƯỜNG", "success")}
+          </div>
+
+          <div style="margin:14px 0;">
+            <div style="display:flex; justify-content:space-between; font-size:14px;">
+              <span class="num font-semibold">$${b.current_spend_usd} / $${b.budget_limit_usd} USD</span>
+              <span class="num font-semibold">${pct.toFixed(1)}%</span>
+            </div>
+            <div class="progress-bar"><div class="progress-fill ${barClass}" style="width:${pct}%"></div></div>
+          </div>
+
+          <div style="font-size:12.5px; color:var(--muted); margin-bottom:12px;">
+            <span>Ngưỡng cảnh báo đã kích hoạt: <b>${(b.triggered || []).join(", ") || "Chưa có"}</b></span>
+          </div>
+
+          ${
+            b.circuit_breaker_open
+              ? `<button class="btn btn-danger btn-sm" data-reset-ws="${b.workspace_id}">
+                  Mở lại Circuit Breaker
+                 </button>`
+              : ""
+          }
+        </div>`;
+      })
+      .join("");
+
+    document.querySelectorAll("[data-reset-ws]").forEach((btn) => {
+      btn.addEventListener("click", () => resetBreaker(btn.dataset.resetWs));
+    });
+    refreshIcons();
+
+    $("alertsPage").innerHTML = `
+      <table>
+        <thead>
+          <tr>
+            <th>Mức độ</th>
+            <th>Workspace</th>
+            <th class="n">Tỷ lệ</th>
+            <th>Thời điểm</th>
+            <th>Nội dung sự kiện</th>
+          </tr>
+        </thead>
+        <tbody>
+          ${
+            alerts.length
+              ? alerts
+                  .map(
+                    (a) => `
+                <tr>
+                  <td>${pill(a.level, a.level === "CIRCUIT_BREAKER" ? "danger" : "warning")}</td>
+                  <td class="mono font-semibold">${a.workspace_id}</td>
+                  <td class="n num">${a.ratio != null ? (Number(a.ratio) * 100).toFixed(1) + "%" : "-"}</td>
+                  <td>${fmtT(a.at)}</td>
+                  <td>${a.message || a.reason || "-"}</td>
+                </tr>`
+                  )
+                  .join("")
+              : `<tr><td colspan="5"><div class="empty-state">Không có cảnh báo ngân sách nào.</div></td></tr>`
+          }
+        </tbody>
+      </table>`;
+  } catch (err) {
+    showToast("Lỗi nạp trang ngân sách: " + err.message, "error");
+  }
+}
+
+function resetBreaker(workspace) {
+  showConfirm(
+    "Mở lại Circuit Breaker",
+    `Xác nhận mở lại mạch cho workspace <b>${workspace}</b>? Lưu ý: Đảm bảo chi phí và luồng chạy đã được kiểm soát.`,
+    async () => {
+      try {
+        const r = await fetch("/api/breaker/reset", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ workspace: workspace }),
+        });
+        const res = await r.json();
+        if (!r.ok) {
+          showToast("Lỗi reset breaker: " + res.error, "error");
+          return;
+        }
+        showToast(`Đã mở lại Circuit Breaker cho ${workspace}`, "success");
+        loadBudget();
+      } catch (err) {
+        showToast("Lỗi kết nối khi reset: " + err.message, "error");
+      }
+    }
+  );
+}
+
+// --- Pricing & Interactive Cost Simulator ---
+let _pricingRows = [];
+
+function spanCostFormula(u, r) {
+  const tU = Math.max(0, (u.input || 0) - (u.cache_read || 0));
+  return (
+    (tU * (r.uncached_input || 0) +
+      (u.cache_read || 0) * (r.cache_read_input || 0) +
+      (u.cache_write || 0) * (r.cache_write_input || 0) +
+      (u.output || 0) * (r.standard_output || 0) +
+      (u.reasoning || 0) * (r.reasoning_output || 0)) /
+    1e6
+  );
+}
+
+async function loadPricing() {
+  $("pricingBox").innerHTML = `<div class="loading-state">Đang tải bảng giá…</div>`;
+  try {
+    const rows = await (await fetch("/api/pricing")).json();
+    _pricingRows = rows;
+
+    $("pricingBox").innerHTML = `
+      <table>
+        <thead>
+          <tr>
+            <th>ID Quy tắc</th>
+            <th>Provider</th>
+            <th>Mẫu Model (Pattern)</th>
+            <th>Hiệu lực</th>
+            <th class="n">Uncached Input</th>
+            <th class="n">Cache Đọc</th>
+            <th class="n">Standard Output</th>
+          </tr>
+        </thead>
+        <tbody>
+          ${rows
+            .map(
+              (p) => `
+            <tr>
+              <td class="mono font-semibold">${p._id}</td>
+              <td>${p.provider}</td>
+              <td class="mono font-semibold" style="color:var(--primary);">${p.model_pattern}</td>
+              <td>${(p.effective_from || "").slice(0, 10)} → ${p.effective_to ? p.effective_to.slice(0, 10) : "Vô hạn"}</td>
+              <td class="n num">$${p.rates.uncached_input}</td>
+              <td class="n num text-emerald font-semibold">$${p.rates.cache_read_input}</td>
+              <td class="n num">$${p.rates.standard_output}</td>
+            </tr>`
+            )
+            .join("")}
+        </tbody>
+      </table>`;
+
+    // Populate model select in calculator
+    const select = $("calcModelSelect");
+    if (select) {
+      select.innerHTML = rows
+        .map(
+          (p) =>
+            `<option value="${p._id}">${p.provider.toUpperCase()} — ${p.model_pattern} (${p._id})</option>`
+        )
+        .join("");
+    }
+
+    runCalculator();
+    refreshIcons();
+  } catch (err) {
+    showToast("Lỗi tải bảng giá: " + err.message, "error");
+  }
+}
+
+function runCalculator() {
+  const modelId = $("calcModelSelect").value;
+  const input = Number($("calcInputTokens").value) || 0;
+  const cacheRead = Number($("calcCacheReadTokens").value) || 0;
+  const output = Number($("calcOutputTokens").value) || 0;
+
+  if (cacheRead > input) {
+    $("calcBox").innerHTML = `
+      <div style="color:var(--danger); font-weight:600; padding:12px;">
+        ⚠️ Lỗi vi phạm hợp đồng dữ liệu: Cache read (${cacheRead}) không được vượt quá Input tokens (${input})!
+      </div>`;
+    return;
+  }
+
+  const rule = _pricingRows.find((p) => p._id === modelId) || _pricingRows[0];
+  if (!rule) return;
+
+  const cost = spanCostFormula({ input, cache_read: cacheRead, output }, rule.rates);
+  const uncached = input - cacheRead;
+  const isC1 = input === 2100 && cacheRead === 1536 && output === 420 && rule._id === "price_openai_gpt4o_q3";
+  const diffC1 = Math.abs(cost - 0.00753);
+
+  $("calcBox").innerHTML = `
+    <div style="font-size:12px; font-weight:600; text-transform:uppercase; color:var(--muted); margin-bottom:6px;">Kết quả Mô phỏng Chi phí</div>
+    <div style="font-size:32px; font-weight:700;" class="num text-emerald">$${cost.toFixed(5)} USD</div>
+    <div style="margin:8px 0 14px; font-size:12.5px;">
+      ${
+        isC1
+          ? diffC1 < 1e-5
+            ? '<span class="badge badge-success font-semibold">✓ Khớp hoàn toàn Case C1 ($0.00753 USD)</span>'
+            : '<span class="badge badge-danger">Lệch số liệu kiểm nghiệm C1</span>'
+          : '<span class="badge badge-neutral">Mô phỏng tùy biến</span>'
+      }
+    </div>
+
+    <div class="math-formula-card" style="padding:14px;">
+      <div class="math-expr-wrap" style="padding:10px 8px;">
+        <div class="math-expr" style="font-size:12.5px;">
+          <span class="math-var">C<sub>span</sub></span>
+          <span class="math-eq">=</span>
+          <div class="math-fraction">
+            <div class="math-num" style="font-size:11.5px;">
+              (${uncached.toLocaleString()} &times; $${rule.rates.uncached_input})
+              + (${cacheRead.toLocaleString()} &times; $${rule.rates.cache_read_input})
+              + (${output.toLocaleString()} &times; $${rule.rates.standard_output})
+            </div>
+            <div class="math-den">1,000,000</div>
+          </div>
+          <span class="math-eq">=</span>
+          <span class="math-var" style="font-size:14px;">$${cost.toFixed(5)}</span>
+        </div>
+      </div>
+
+      <div class="math-steps">
+        <div class="math-step-row">
+          <div class="math-step-label">
+            <span class="badge badge-chain">Uncached</span>
+            <span>${uncached.toLocaleString()} &times; $${rule.rates.uncached_input}/1M</span>
+          </div>
+          <span class="math-step-val">$${((uncached * rule.rates.uncached_input) / 1e6).toFixed(5)}</span>
+        </div>
+        <div class="math-step-row">
+          <div class="math-step-label">
+            <span class="badge badge-success">Cache Hit</span>
+            <span>${cacheRead.toLocaleString()} &times; $${rule.rates.cache_read_input}/1M</span>
+          </div>
+          <span class="math-step-val text-emerald">$${((cacheRead * rule.rates.cache_read_input) / 1e6).toFixed(5)}</span>
+        </div>
+        <div class="math-step-row">
+          <div class="math-step-label">
+            <span class="badge badge-llm">Output</span>
+            <span>${output.toLocaleString()} &times; $${rule.rates.standard_output}/1M</span>
+          </div>
+          <span class="math-step-val">$${((output * rule.rates.standard_output) / 1e6).toFixed(5)}</span>
+        </div>
+      </div>
+    </div>
+  `;
+}
+
+$("calcModelSelect").addEventListener("change", runCalculator);
+$("calcInputTokens").addEventListener("input", runCalculator);
+$("calcCacheReadTokens").addEventListener("input", runCalculator);
+$("calcOutputTokens").addEventListener("input", runCalculator);
+
+$("btnPresetC1").addEventListener("click", () => {
+  $("calcModelSelect").value = "price_openai_gpt4o_q3";
+  $("calcInputTokens").value = 2100;
+  $("calcCacheReadTokens").value = 1536;
+  $("calcOutputTokens").value = 420;
+  runCalculator();
+  showToast("Đã nạp bộ tham số Case C1", "info");
+});
+
+// --- Live Telemetry (OpenCode Server Integration) ---
 async function loadLive() {
   let st;
-  try { st = await (await fetch("/api/oc/status")).json(); }
-  catch { st = { reachable: false, error: "không nối được backend" }; }
+  try {
+    st = await (await fetch("/api/oc/status")).json();
+  } catch {
+    st = { reachable: false, error: "Không kết nối được tới dashboard backend" };
+  }
+
   $("ocStatus").innerHTML = st.reachable
-    ? `Server: ${pill("trực tuyến", "ok")} · ${st.sessions} sessions · Auth: ${st.auth_configured ? "đã cấu hình" : "chưa (OPENCODE_SERVER_PASSWORD)"}`
-    : `<div class="empty">Chưa nối được OpenCode server (${st.error || ""}). Hãy chạy <span class="mono">opencode serve</span> rồi đặt OPENCODE_SERVER_PASSWORD trước khi mở dashboard.</div>`;
-  if (!st.reachable) { $("ocSessions").innerHTML = ""; return; }
+    ? `
+      <div style="padding:14px 18px; display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:10px;">
+        <div>
+          <span style="font-weight:600; font-size:14px;">OpenCode Telemetry Server:</span>
+          ${pill("ONLINE", "success")}
+          <span style="font-size:12.5px; color:var(--muted); margin-left:8px;">${st.sessions} phiên sẵn sàng</span>
+        </div>
+        <div style="font-size:12px; color:var(--muted);">
+          Xác thực: <b>${st.auth_configured ? "Đã cấu hình mật khẩu" : "Chưa cấu hình (OPENCODE_SERVER_PASSWORD)"}</b>
+        </div>
+      </div>`
+    : `
+      <div class="empty-state">
+        ⚠️ Chưa kết nối được OpenCode server (${st.error || "offline"}).<br>
+        Hãy chạy <span class="mono">opencode serve</span> và kiểm tra cấu hình trong .env.
+      </div>`;
+
+  if (!st.reachable) {
+    $("ocSessions").innerHTML = "";
+    return;
+  }
+
   renderOcSessions(await (await fetch("/api/oc/sessions")).json());
 }
+
 let _ocSig = "";
 function renderOcSessions(rows) {
   window._ocRows = rows;
@@ -174,39 +1718,568 @@ function renderOcSessions(rows) {
   if (sig === _ocSig && $("ocSessions").dataset.rendered) return;
   _ocSig = sig;
   $("ocSessions").dataset.rendered = "1";
-  $("ocSessions").innerHTML = `<table><thead><tr><th>Session</th><th>Tiêu đề</th><th>Model</th><th class="n">Cost</th><th>Cập nhật</th><th></th></tr></thead><tbody>` +
-    rows.map((s) => `<tr><td class="mono">${String(s.id).slice(0, 18)}…</td><td>${(s.title || "").slice(0, 50)}</td><td class="mono">${s.model || ""}</td><td class="n num">${s.cost == null ? "-" : Number(s.cost).toFixed(5)}</td><td>${s.updated ? new Date(s.updated).toLocaleString("vi-VN") : "-"}</td><td>${s.tracked ? pill("đang theo dõi", "info") : `<button class="btn primary" data-track="${s.id}">Theo dõi</button>`}</td></tr>`).join("") + `</tbody></table>`;
-  document.querySelectorAll("#ocSessions [data-track]").forEach((b) => b.addEventListener("click", () => trackSession(b.dataset.track)));
+
+  $("ocSessions").innerHTML = `
+    <table>
+      <thead>
+        <tr>
+          <th>Session ID</th>
+          <th>Tiêu đề Phiên</th>
+          <th>Mô hình (Model)</th>
+          <th class="n">Chi phí Báo cáo</th>
+          <th>Cập nhật</th>
+          <th class="n">Thao tác</th>
+        </tr>
+      </thead>
+      <tbody>
+        ${rows
+          .map(
+            (s) => `
+          <tr>
+            <td class="mono font-semibold" style="color:var(--primary);">${String(s.id).slice(0, 18)}…</td>
+            <td>${escapeHtml((s.title || "").slice(0, 50))}</td>
+            <td class="mono">${s.model || "-"}</td>
+            <td class="n num font-semibold">${s.cost == null ? "-" : "$" + Number(s.cost).toFixed(5)}</td>
+            <td>${s.updated ? fmtT(s.updated) : "-"}</td>
+            <td class="n">
+              ${
+                s.tracked
+                  ? pill("Đang theo dõi", "info")
+                  : `<button class="btn btn-primary btn-sm" data-track="${s.id}">Theo dõi</button>`
+              }
+            </td>
+          </tr>`
+          )
+          .join("")}
+      </tbody>
+    </table>`;
+
+  document.querySelectorAll("#ocSessions [data-track]").forEach((b) =>
+    b.addEventListener("click", () => trackSession(b.dataset.track))
+  );
+  refreshIcons();
 }
-function syncNote(t) { const el = $("ocSync"); if (el) el.textContent = t; }
+
+function syncNote(t) {
+  const el = $("ocSync");
+  if (el) el.textContent = t;
+}
+
 async function trackSession(id) {
-  $("ocResult").innerHTML = `<div class="empty">Đang ingest + chấm ${id}…</div>`;
-  const r = await fetch("/api/oc/ingest", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ session_id: id }) });
-  const d = await r.json();
-  if (!r.ok) { $("ocResult").innerHTML = `<div class="empty">Lỗi: ${d.error}</div>`; return; }
-  renderTrackResult(d);
-  loadLive();
+  $("ocResult").innerHTML = `<div class="loading-state">Đang nạp dữ liệu telemetry + tính toán chi phí cho ${id}…</div>`;
+  try {
+    const r = await fetch("/api/oc/ingest", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ session_id: id }),
+    });
+    const d = await r.json();
+    if (!r.ok) {
+      $("ocResult").innerHTML = `<div class="empty-state" style="color:var(--danger);">Lỗi ingest: ${d.error}</div>`;
+      showToast("Lỗi ingest: " + d.error, "error");
+      return;
+    }
+    renderTrackResult(d);
+    showToast(`Đã theo dõi thành công phiên ${id}`, "success");
+    loadLive();
+  } catch (err) {
+    showToast("Lỗi kết nối ingest: " + err.message, "error");
+  }
 }
+
 function renderTrackResult(d) {
-  $("ocResult").innerHTML = `<div class="card"><h3 class="mono">${d.trace_id}</h3>
-    <p>Spans: <b class="num">${d.spans}</b> (${d.llm} LLM + ${d.tool} TOOL) · Tính được: <b class="num">${Number(d.computed_cost_usd).toFixed(5)} USD</b> · OpenCode báo: <b class="num">${d.reported_cost_usd} USD</b> · Worker xử lý: <b class="num">${d.worker_processed}</b> · Cờ ảo giác: <b class="num">${d.hallucination_flags}</b></p>
-    <p>Giá khớp: <b class="num">${d.priced_spans}/${d.llm}</b> span LLM${(d.unpriced_models && d.unpriced_models.length) ? ` · Thiếu giá: <span class="mono">${d.unpriced_models.join(", ")}</span>` : " · đủ giá"}</p>
-    <p><button class="btn" id="ocOpen">Mở cây trace</button> <button class="btn" id="ocReload">Tải lại danh sách</button></p></div>`;
+  $("ocResult").innerHTML = `
+    <div style="display:flex; flex-direction:column; gap:12px;">
+      <div style="display:flex; justify-content:space-between; align-items:center;">
+        <div>
+          <span style="font-size:12px; color:var(--muted); text-transform:uppercase;">Trace tương ứng:</span>
+          <span class="mono font-semibold" style="font-size:15px; color:var(--primary); margin-left:6px;">${d.trace_id}</span>
+        </div>
+        <div style="display:flex; gap:8px;">
+          <button class="btn btn-outline btn-sm" id="ocOpen">Mở Waterfall Trace</button>
+          <button class="btn btn-outline btn-sm" id="ocReload">Tải lại</button>
+        </div>
+      </div>
+
+      <div class="kpi-grid" style="margin-bottom:0;">
+        <div class="kpi-card">
+          <div class="kpi-title">Tổng Spans</div>
+          <div class="kpi-value">${d.spans}</div>
+          <div class="kpi-sub">${d.llm} LLM + ${d.tool} TOOL</div>
+        </div>
+        <div class="kpi-card">
+          <div class="kpi-title">TraceLeaf Tính toán</div>
+          <div class="kpi-value text-emerald">$${Number(d.computed_cost_usd).toFixed(5)}</div>
+          <div class="kpi-sub">Báo cáo: $${d.reported_cost_usd} USD</div>
+        </div>
+        <div class="kpi-card">
+          <div class="kpi-title">Worker Thẩm định</div>
+          <div class="kpi-value">${d.worker_processed}</div>
+          <div class="kpi-sub">Cờ ảo giác: ${d.hallucination_flags}</div>
+        </div>
+        <div class="kpi-card">
+          <div class="kpi-title">Tỷ lệ Khớp giá</div>
+          <div class="kpi-value">${d.priced_spans}/${d.llm}</div>
+          <div class="kpi-sub">${d.unpriced_models && d.unpriced_models.length ? "Thiếu giá: " + d.unpriced_models.join(", ") : "100% Khớp giá"}</div>
+        </div>
+      </div>
+    </div>
+  `;
+
   $("ocOpen").addEventListener("click", () => openTrace(d.trace_id));
   $("ocReload").addEventListener("click", loadLive);
+  refreshIcons();
 }
-loadOverview(); connectSSE();
-setInterval(() => { if (document.querySelector("#page-overview").classList.contains("active")) loadOverview(); }, 10000);
-// Server tu ingest session da dang ky khi co message moi;
-// client chi lam moi bang + hien trang thai quet (khong phu thuoc localStorage)
+
+if ($("btnRefreshLive")) {
+  $("btnRefreshLive").addEventListener("click", () => {
+    loadLive();
+    showToast("Đã quét phiên OpenCode", "info");
+  });
+}
+
+// --- NoSQL & MongoDB Optimization Page ---
+const SCHEMA_PRESETS = {
+  valid: {
+    trace_id: "tr_manual_test_01",
+    span_kind: "LLM",
+    operation_name: "chat",
+    start_time: new Date().toISOString(),
+    status: { code: "OK" },
+    duration_ms: 120,
+    model_config: { response_model: "gpt-4o" },
+    usage: { input_tokens: 100, output_tokens: 50 },
+  },
+  invalid_kind: {
+    trace_id: "tr_manual_test_02",
+    span_kind: "INVALID_KIND",
+    operation_name: "chat",
+    start_time: new Date().toISOString(),
+    status: { code: "OK" },
+  },
+  missing_op: {
+    trace_id: "tr_manual_test_03",
+    span_kind: "TOOL",
+    start_time: new Date().toISOString(),
+    status: { code: "OK" },
+  },
+  wrong_type: {
+    trace_id: "tr_manual_test_04",
+    span_kind: "LLM",
+    operation_name: "chat",
+    start_time: new Date().toISOString(),
+    duration_ms: "800ms",
+    status: { code: "OK" },
+  },
+};
+
+async function loadNoSql() {
+  await Promise.all([loadDbStats(), loadCdcStats()]);
+  setupSchemaSandbox();
+  if ($("btnRunExplain")) $("btnRunExplain").onclick = runExplainPlan;
+  if ($("btnTestValidation")) $("btnTestValidation").onclick = testSchemaValidation;
+  if ($("btnRefreshNoSql")) {
+    $("btnRefreshNoSql").onclick = () => {
+      loadNoSql();
+      showToast("Đã làm mới thông số MongoDB", "info");
+    };
+  }
+}
+
+async function loadDbStats() {
+  const container = $("nosqlDbCards");
+  const table = $("nosqlIndexTable");
+  if (!container) return;
+
+  try {
+    const res = await (await fetch("/api/db/stats")).json();
+    if (res.error) {
+      showToast("Lỗi tải MongoDB stats: " + res.error, "error");
+      return;
+    }
+
+    const db = res.database;
+    const spans = res.spans;
+
+    const fmtBytes = (b) => {
+      if (b >= 1024 * 1024) return (b / (1024 * 1024)).toFixed(2) + " MB";
+      if (b >= 1024) return (b / 1024).toFixed(1) + " KB";
+      return b + " B";
+    };
+
+    container.innerHTML = [
+      { title: "Dung lượng Gốc (Data Size)", val: fmtBytes(db.data_size_bytes), sub: `${db.objects.toLocaleString()} docs trong ${db.collections} collections` },
+      { title: "Dung lượng Nén (Storage)", val: fmtBytes(db.storage_size_bytes), sub: `WiredTiger compression: ${db.compression_ratio}x` },
+      { title: "Tổng Bộ nhớ Chỉ mục (RAM)", val: fmtBytes(db.index_size_bytes), sub: `${db.indexes} indexes đang hoạt động` },
+      { title: "Kích thước Spans Collection", val: fmtBytes(spans.storage_size_bytes), sub: `${spans.count} spans · TB ${spans.avg_obj_size_bytes}B/doc` },
+    ]
+      .map(
+        (k) => `
+      <div class="kpi-card">
+        <div class="kpi-title">${k.title}</div>
+        <div class="kpi-value">${k.val}</div>
+        <div class="kpi-sub">${k.sub}</div>
+      </div>`
+      )
+      .join("");
+
+    const indexSizes = spans.index_sizes || {};
+    const totalSpansIndexSize = spans.total_index_size || 1;
+
+    table.innerHTML = `
+      <table>
+        <thead>
+          <tr>
+            <th>Tên Chỉ mục (Index Name)</th>
+            <th>Loại Chỉ mục (Index Type)</th>
+            <th>Mục đích Tối ưu hóa</th>
+            <th class="n">Dung lượng RAM</th>
+            <th class="n">Tỷ trọng</th>
+          </tr>
+        </thead>
+        <tbody>
+          ${Object.entries(indexSizes)
+            .map(([name, bytes]) => {
+              let typeBadge = '<span class="badge badge-neutral">Standard</span>';
+              let desc = "Khóa chính tự động";
+
+              if (name.includes("partial")) {
+                typeBadge = '<span class="badge badge-success font-semibold">Partial Index (Tiết kiệm)</span>';
+                desc = name.includes("hallucination") ? "Chỉ index span có flag ảo giác = true" : "Chỉ index span lỗi/ngắt mạch";
+              } else if (name.includes("ttl")) {
+                typeBadge = '<span class="badge badge-warning font-semibold">TTL + Partial</span>';
+                desc = "Tự động xóa sau 14 ngày (chỉ staging)";
+              } else if (name.includes("trace_start")) {
+                typeBadge = '<span class="badge badge-info">Compound</span>';
+                desc = "Tái lập cây trace & sắp xếp start_time";
+              }
+
+              const pct = ((bytes / totalSpansIndexSize) * 100).toFixed(1);
+              return `
+              <tr>
+                <td class="mono font-semibold" style="color:var(--primary);">${name}</td>
+                <td>${typeBadge}</td>
+                <td>${desc}</td>
+                <td class="n num font-semibold">${fmtBytes(bytes)}</td>
+                <td class="n num">${pct}%</td>
+              </tr>`;
+            })
+            .join("")}
+        </tbody>
+      </table>`;
+
+    refreshIcons();
+  } catch (err) {
+    showToast("Lỗi kết nối /api/db/stats: " + err.message, "error");
+  }
+}
+
+async function runExplainPlan() {
+  const queryType = $("explainQueryType").value;
+  const container = $("explainResults");
+  if (!container) return;
+
+  container.innerHTML = `<div class="loading-state">Đang thực thi explain("executionStats") trên MongoDB replica set…</div>`;
+
+  try {
+    const res = await (await fetch("/api/db/explain", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ query_type: queryType }),
+    })).json();
+
+    if (res.error) {
+      container.innerHTML = `<div class="empty-state" style="color:var(--danger);">Lỗi Explain: ${res.error}</div>`;
+      return;
+    }
+
+    const idx = res.indexed;
+    const unidx = res.unindexed;
+    const imp = res.improvement;
+
+    container.innerHTML = `
+      <div style="margin-bottom:14px; padding:10px 14px; background:var(--bg-subtle); border-radius:var(--radius-sm); border:1px solid var(--line); font-size:13px;">
+        <b>Kịch bản:</b> ${res.description} &middot; <span class="mono" style="color:var(--muted); font-size:11.5px;">Filter: ${JSON.stringify(res.filter)}</span>
+      </div>
+
+      <div class="two-col-grid mb-3">
+        <!-- Unindexed Column -->
+        <div style="background:var(--bg-subtle); border:1px solid var(--danger); border-radius:var(--radius); padding:16px;">
+          <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:12px;">
+            <span class="badge badge-danger font-semibold">COLLSCAN (Không Index)</span>
+            <span class="mono" style="font-size:11px; color:var(--muted);">${unidx.indexUsed}</span>
+          </div>
+          <div style="display:flex; flex-direction:column; gap:8px; font-size:13px;">
+            <div style="display:flex; justify-content:space-between;">
+              <span style="color:var(--muted);">Giai đoạn thực thi (Stage):</span>
+              <b class="mono" style="color:var(--danger);">${unidx.stage}</b>
+            </div>
+            <div style="display:flex; justify-content:space-between;">
+              <span style="color:var(--muted);">Tài liệu phải quét (totalDocsExamined):</span>
+              <b class="num" style="font-size:16px; color:var(--danger);">${unidx.totalDocsExamined}</b>
+            </div>
+            <div style="display:flex; justify-content:space-between;">
+              <span style="color:var(--muted);">Khóa index duyệt (totalKeysExamined):</span>
+              <b class="num">${unidx.totalKeysExamined}</b>
+            </div>
+            <div style="display:flex; justify-content:space-between;">
+              <span style="color:var(--muted);">Thời gian thực thi:</span>
+              <b class="num">${unidx.executionTimeMillis} ms</b>
+            </div>
+          </div>
+        </div>
+
+        <!-- Indexed Column -->
+        <div style="background:var(--bg-subtle); border:1px solid var(--primary); border-radius:var(--radius); padding:16px;">
+          <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:12px;">
+            <span class="badge badge-success font-semibold">IXSCAN (Có Index / Partial)</span>
+            <span class="mono" style="font-size:11px; color:var(--primary); font-weight:600;">${idx.indexUsed}</span>
+          </div>
+          <div style="display:flex; flex-direction:column; gap:8px; font-size:13px;">
+            <div style="display:flex; justify-content:space-between;">
+              <span style="color:var(--muted);">Giai đoạn thực thi (Stage):</span>
+              <b class="mono" style="color:var(--primary);">${idx.stage}</b>
+            </div>
+            <div style="display:flex; justify-content:space-between;">
+              <span style="color:var(--muted);">Tài liệu phải quét (totalDocsExamined):</span>
+              <b class="num" style="font-size:16px; color:var(--primary);">${idx.totalDocsExamined}</b>
+            </div>
+            <div style="display:flex; justify-content:space-between;">
+              <span style="color:var(--muted);">Khóa index duyệt (totalKeysExamined):</span>
+              <b class="num">${idx.totalKeysExamined}</b>
+            </div>
+            <div style="display:flex; justify-content:space-between;">
+              <span style="color:var(--muted);">Thời gian thực thi:</span>
+              <b class="num">${idx.executionTimeMillis} ms</b>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <div style="padding:12px 16px; background:var(--primary-bg); border:1px solid var(--primary); border-radius:var(--radius-sm); display:flex; justify-content:space-between; align-items:center;">
+        <div>
+          <span style="font-weight:700; color:var(--primary-hover);">Kết luận Tối ưu NoSQL:</span>
+          <span style="font-size:13px; margin-left:6px;">Chỉ mục giúp giảm <b>${imp.docs_scanned_reduced}</b> tài liệu không cần đọc từ đĩa (Hiệu quả gấp <b>${imp.ratio}x</b> lần).</span>
+        </div>
+        <span class="badge badge-success" style="font-size:12px;">TỐI ƯU HÓA HOÀN HẢO</span>
+      </div>
+    `;
+
+    refreshIcons();
+  } catch (err) {
+    container.innerHTML = `<div class="empty-state" style="color:var(--danger);">Lỗi gọi explain: ${err.message}</div>`;
+  }
+}
+
+function setupSchemaSandbox() {
+  const sel = $("schemaPresetSelect");
+  const txt = $("schemaDocInput");
+  if (!sel || !txt) return;
+
+  if (!txt.value) {
+    txt.value = JSON.stringify(SCHEMA_PRESETS.valid, null, 2);
+  }
+
+  sel.onchange = () => {
+    const val = sel.value;
+    if (SCHEMA_PRESETS[val]) {
+      txt.value = JSON.stringify(SCHEMA_PRESETS[val], null, 2);
+    }
+  };
+}
+
+async function testSchemaValidation() {
+  const txt = $("schemaDocInput");
+  const resBox = $("schemaValidationResult");
+  if (!txt || !resBox) return;
+
+  let doc;
+  try {
+    doc = JSON.parse(txt.value);
+  } catch (parseErr) {
+    resBox.innerHTML = `<div class="message-bubble" style="border-left:3px solid var(--danger); color:var(--danger);">Lỗi cú pháp JSON: ${parseErr.message}</div>`;
+    return;
+  }
+
+  resBox.innerHTML = `<div class="loading-state" style="padding:12px;">Đang gửi payload tới MongoDB validator…</div>`;
+
+  try {
+    const res = await fetch("/api/db/validate-test", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ document: doc }),
+    });
+
+    const data = await res.json();
+    if (res.ok && data.valid) {
+      resBox.innerHTML = `
+        <div style="padding:12px 14px; background:var(--ok-bg); border:1px solid var(--primary); border-radius:var(--radius-sm);">
+          <div style="font-weight:700; color:var(--ok-ink); font-size:13px;">✓ MONGODB CHẤP NHẬN TÀI LIỆU (VALID)</div>
+          <div style="font-size:12px; color:var(--ink-secondary); margin-top:4px;">${data.message}</div>
+        </div>`;
+    } else {
+      resBox.innerHTML = `
+        <div style="padding:12px 14px; background:var(--danger-bg); border:1px solid var(--danger); border-radius:var(--radius-sm);">
+          <div style="font-weight:700; color:var(--danger-ink); font-size:13px;">✗ BẮT LỖI TỪ CHỐI TỪ MONGODB: ${data.error_name || "Lỗi Validator"}</div>
+          <div style="font-size:12px; color:var(--danger-ink); margin-top:4px;">Mã lỗi NoSQL: <b>${data.error_code}</b> &middot; Quy tắc: <span class="mono">validationLevel="strict", validationAction="error"</span></div>
+          <pre class="mono" style="margin-top:8px; font-size:11px; max-height:120px; overflow-y:auto; background:var(--panel); padding:8px; border-radius:4px;">${escapeHtml(typeof data.details === "object" ? JSON.stringify(data.details, null, 2) : data.details || data.message)}</pre>
+        </div>`;
+    }
+  } catch (err) {
+    resBox.innerHTML = `<div class="message-bubble" style="border-left:3px solid var(--danger); color:var(--danger);">Lỗi kết nối: ${err.message}</div>`;
+  }
+}
+
+async function loadCdcStats() {
+  const box = $("nosqlCdcContent");
+  if (!box) return;
+
+  try {
+    const res = await (await fetch("/api/db/cdc-stats")).json();
+    const cdc = res.cdc_metrics || {};
+
+    box.innerHTML = `
+      <div style="display:flex; flex-direction:column; gap:10px; font-size:13px;">
+        <div style="display:flex; justify-content:space-between; align-items:center; padding:10px 12px; background:var(--bg-subtle); border-radius:var(--radius-sm); border:1px solid var(--line);">
+          <span>Trạng thái Change Streams:</span>
+          <span class="badge ${cdc.stream_active ? "badge-success" : "badge-neutral"}">
+            ${cdc.stream_active ? "● Đang lắng nghe Oplog" : "Polling fallback"}
+          </span>
+        </div>
+        <div style="display:flex; justify-content:space-between; padding:8px 12px; border-bottom:1px solid var(--line);">
+          <span style="color:var(--muted);">Cơ chế sao chép:</span>
+          <b class="mono">Single-node Replica Set (${res.replica_set})</b>
+        </div>
+        <div style="display:flex; justify-content:space-between; padding:8px 12px; border-bottom:1px solid var(--line);">
+          <span style="color:var(--muted);">Collection được watch:</span>
+          <b class="mono">${res.stream_collection} (insert, update, replace)</b>
+        </div>
+        <div style="display:flex; justify-content:space-between; padding:8px 12px; border-bottom:1px solid var(--line);">
+          <span style="color:var(--muted);">Tổng số sự kiện CDC đã bắt:</span>
+          <b class="num font-semibold" style="color:var(--primary); font-size:15px;">${(cdc.total_events || 0).toLocaleString()}</b>
+        </div>
+        <div style="display:flex; justify-content:space-between; padding:8px 12px;">
+          <span style="color:var(--muted);">Thời điểm sự kiện gần nhất:</span>
+          <span>${cdc.last_event_at ? fmtT(cdc.last_event_at) : "Chưa có sự kiện mới"}</span>
+        </div>
+      </div>
+    `;
+    refreshIcons();
+  } catch (err) {
+    box.innerHTML = `<div class="empty-state">Lỗi kết nối CDC metrics: ${err.message}</div>`;
+  }
+}
+
+if ($("btnRefreshNoSql")) {
+  $("btnRefreshNoSql").addEventListener("click", () => {
+    loadNoSql();
+    showToast("Đã làm mới thông số MongoDB", "info");
+  });
+}
+if ($("btnRunExplain")) {
+  $("btnRunExplain").addEventListener("click", runExplainPlan);
+}
+if ($("btnTestValidation")) {
+  $("btnTestValidation").addEventListener("click", testSchemaValidation);
+}
+
+// --- Page Loader Dispatcher ---
+function loadPage(p) {
+  const loaders = {
+    overview: loadOverview,
+    traces: loadTraces,
+    hal: loadHal,
+    budget: loadBudget,
+    pricing: loadPricing,
+    nosql: loadNoSql,
+    live: loadLive,
+  };
+  if (loaders[p]) loaders[p]();
+}
+
+function activePage() {
+  const b = document.querySelector(".nav button.active");
+  return b ? b.dataset.page : "overview";
+}
+
+function refreshActive() {
+  if ($("waterfallOverlay").style.display === "flex") return;
+  loadPage(activePage());
+}
+
+// --- Realtime SSE Connection ---
+let _rtTimer = null;
+function connectSSE() {
+  const es = new EventSource("/api/events");
+  es.onopen = () => {
+    $("live").className = "live-status-pill on";
+    $("live").querySelector("span").textContent = "realtime: trực tiếp";
+  };
+  es.onerror = () => {
+    $("live").className = "live-status-pill";
+    $("live").querySelector("span").textContent = "realtime: đang nối lại…";
+  };
+
+  const kick = () => {
+    if (_rtTimer) return;
+    _rtTimer = setTimeout(() => {
+      _rtTimer = null;
+      refreshActive();
+    }, 2000);
+  };
+
+  es.addEventListener("span", kick);
+  es.addEventListener("tick", kick);
+}
+
+// Global Keyboard shortcuts (Escape closes modals)
+window.addEventListener("keydown", (e) => {
+  if (e.key === "Escape") {
+    if ($("confirmModal").style.display === "flex") {
+      $("confirmModal").style.display = "none";
+    } else if ($("waterfallOverlay").style.display === "flex") {
+      closeWaterfall();
+    } else if ($("drawer").classList.contains("open")) {
+      $("drawer").classList.remove("open");
+    }
+  }
+});
+
+// Initialization
+fetch("/api/pricing")
+  .then((r) => r.json())
+  .then((rows) => {
+    _pricingRows = rows || [];
+  })
+  .catch(() => {});
+
+handleHashChange();
+connectSSE();
+refreshIcons();
+
+// Background Polling
+setInterval(() => {
+  if (activePage() === "overview") loadOverview();
+}, 10000);
+
 setInterval(async () => {
-  if (!document.querySelector("#page-live").classList.contains("active")) return;
-  if ($("ocAuto") && !$("ocAuto").checked) { syncNote("tự động làm mới: tắt"); return; }
+  if (activePage() !== "live") return;
+  if ($("ocAuto") && !$("ocAuto").checked) {
+    syncNote("Tự động làm mới: Tắt");
+    return;
+  }
   try {
     const rows = await (await fetch("/api/oc/sessions")).json();
     if (!rows.error) renderOcSessions(rows);
     const w = await (await fetch("/api/oc/watched")).json();
     const n = (w.tracked || []).length;
-    syncNote(n ? `server đang theo dõi ${n} session · quét cuối ${w.last_sweep ? new Date(w.last_sweep).toLocaleTimeString("vi-VN") : "—"}` : "chưa theo dõi session nào — nhấn Theo dõi");
-  } catch { syncNote("lỗi nối backend — kiểm tra dashboard server"); }
+    syncNote(
+      n
+        ? `Server đang theo dõi ${n} phiên · Quét cuối: ${w.last_sweep ? new Date(w.last_sweep).toLocaleTimeString("vi-VN") : "—"}`
+        : "Chưa theo dõi phiên nào — nhấn Theo dõi trên danh sách"
+    );
+  } catch {
+    syncNote("Lỗi kết nối backend — hãy kiểm tra server");
+  }
 }, 10000);
+

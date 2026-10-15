@@ -19,9 +19,13 @@ from __future__ import annotations
 import argparse
 from datetime import datetime, timedelta, timezone
 import hashlib
+import json
+import os
 import random
 import time
 from typing import Any
+import urllib.request
+import urllib.error
 
 import pymongo
 from pymongo import MongoClient, ReturnDocument
@@ -64,6 +68,70 @@ def _simulate_latency(span: dict[str, Any], *, seed: int = config.RANDOM_SEED) -
     delay_s = rng.uniform(0.050, 0.150)
     time.sleep(delay_s)
     return delay_s
+
+
+def evaluate_with_jev(span: dict[str, Any]) -> dict[str, Any] | None:
+    """Đánh giá hallucination thực tế bằng TypeSafe Jev-1.14 qua OpenRouter API.
+
+    Dùng primitive quyết định định kiểu (score/noul) để xác định tính trung thực
+    của kết quả so với input context. Khi không có API key hoặc kết nối lỗi,
+    trả về None để tự động fallback về nli_score tất định.
+    """
+    api_key = os.getenv("OPENROUTER_API_KEY")
+    if not api_key:
+        return None
+
+    io_data = span.get("io") or {}
+    inp = io_data.get("input")
+    out = io_data.get("output")
+    if not inp or not out:
+        return None
+
+    inp_str = json.dumps(inp, ensure_ascii=False) if isinstance(inp, (dict, list)) else str(inp)
+    out_str = json.dumps(out, ensure_ascii=False) if isinstance(out, (dict, list)) else str(out)
+
+    state_text = (
+        f"Context / User Input:\n{inp_str[:2500]}\n\n"
+        f"Model Response:\n{out_str[:2500]}"
+    )
+
+    req_body = {
+        "model": "typesafe/jev-1.14",
+        "state": state_text,
+        "questions": {
+            "is_hallucination": {
+                "type": "noul",
+                "instructions": "Determine if the response contradicts or invents facts not supported by the context.",
+            }
+        },
+    }
+
+    req = urllib.request.Request(
+        "https://openrouter.ai/api/alpha/decisions",
+        data=json.dumps(req_body).encode("utf-8"),
+        headers={
+            "Authorization": f"Bearer {api_key}",
+            "Content-Type": "application/json",
+            "HTTP-Referer": "https://github.com/traceleaf",
+            "X-Title": "TraceLeaf Observability",
+        },
+    )
+
+    try:
+        with urllib.request.urlopen(req, timeout=3.5) as resp:
+            data = json.loads(resp.read().decode("utf-8"))
+            noul_val = data.get("answers", {}).get("is_hallucination", {}).get("noul", 0.0)
+            score = float(noul_val)
+            score = max(0.0, min(1.0, score))
+            return {
+                "flag": score >= 0.5,
+                "score": round(score, 2),
+                "model": "typesafe/jev-1.14",
+                "evaluator_type": "typesafe_system_one",
+                "evaluated_at": datetime.now(timezone.utc),
+            }
+    except Exception:
+        return None
 
 
 def nli_score(span: dict[str, Any], *, seed: int = config.RANDOM_SEED) -> float:
@@ -119,19 +187,37 @@ def judge(span: dict[str, Any], *, seed: int = config.RANDOM_SEED) -> str:
 
 
 def process_span(span: dict[str, Any], *, seed: int = config.RANDOM_SEED) -> dict[str, Any]:
-    """Xử lý và chấm điểm một span theo đặc tả §5.6.3."""
-    _simulate_latency(span, seed=seed)
-    score = nli_score(span, seed=seed)
-    flag = score >= 0.5
-    rationale = judge(span, seed=seed) if should_sample(span, seed=seed) else None
+    """Xử lý và chấm điểm một span theo đặc tả §5.6.3 (Ưu tiên Jev-1.14 cho real/live telemetry)."""
+    # Dữ liệu mô phỏng hoặc test (có expected_hallucination hoặc tag simulated/test)
+    # luôn tuân thủ nguyên tắc tất định (AGENTS.md §5 & §6)
+    is_sim_or_test = (
+        _is_expected_hallucination(span)
+        or "simulated" in span.get("tags", [])
+        or "test" in span.get("tags", [])
+        or str(span.get("trace_id", "")).startswith("tr_sim_")
+        or str(span.get("trace_id", "")).startswith("tr_test_")
+    )
+    jev_result = None
+    if not is_sim_or_test:
+        jev_result = evaluate_with_jev(span)
 
-    eval_result = {
-        "flag": flag,
-        "score": round(score, 2),
-        "model": config.NLI_MODEL_NAME,
-        "evaluator_type": "nli_classifier",
-        "evaluated_at": datetime.now(timezone.utc),
-    }
+    if jev_result is not None:
+        eval_result = jev_result
+        flag = eval_result["flag"]
+        rationale = "Evaluated via TypeSafe Jev-1.14 (System One calibrated decision)"
+    else:
+        _simulate_latency(span, seed=seed)
+        score = nli_score(span, seed=seed)
+        flag = score >= 0.5
+        rationale = judge(span, seed=seed) if should_sample(span, seed=seed) else None
+
+        eval_result = {
+            "flag": flag,
+            "score": round(score, 2),
+            "model": config.NLI_MODEL_NAME,
+            "evaluator_type": "nli_classifier",
+            "evaluated_at": datetime.now(timezone.utc),
+        }
 
     update_fields: dict[str, Any] = {
         "evaluations.hallucination": eval_result,

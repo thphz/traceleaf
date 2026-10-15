@@ -99,10 +99,10 @@ traceleaf/
 │   ├── model_report.js          # $percentile theo mô hình (Phase 5, ĐÃ CÓ)
 │   └── trace_tree.js            # tái lập cây trace (Phase 5, ĐÃ CÓ)
 ├── templates/
-│   └── dashboard.html           # UI dashboard 5 trang (Phase 7, ĐÃ CÓ)
+│   └── dashboard.html           # UI dashboard 7 trang (Phase 7, ĐÃ CÓ)
 ├── static/
-│   ├── dashboard.css            # style ops-console sáng/tối (Phase 7)
-│   └── dashboard.js             # fetch JSON + SSE realtime (Phase 7)
+│   ├── dashboard.css            # style ops-console Light-first + dark mode (Phase 7)
+│   └── dashboard.js             # fetch JSON + SSE realtime + router hash (Phase 7)
 ├── tests/
 │   ├── test_opencode_collector.py  # 6 case mapping + idempotency + cursor (Phase 2b, ĐÃ CÓ)
 │   ├── fixtures/                   # snapshot API v2 thật session + messages (Phase 2b, ĐÃ CÓ)
@@ -444,11 +444,11 @@ Ràng buộc bắt buộc tại các "mối nối":
 - [x] **P2** — simulator 200 traces + 4 ca đặc biệt (W2) — xong 12/10
 - [x] **P2b** — collector OpenCode ingest 1 session thật (W2, xong 12/10, OpenCode v2.0.26)
 - [x] **P3** — cost engine + 4 unit test (trong đó case 0.00753) (W2, xong 15/10: pass 11/11 trên MongoDB thật)
-- [x] **P4a** — budget 3 tầng + circuit breaker + test (W3, xong 13/10)
-- [x] **P4b** — eval worker change streams + fallback polling (W3, xong 15/10: pass 9/9 trên MongoDB thật)
+- [x] **P4a** — budget 3 tầng + circuit breaker + semantic loop Jev-1.14 + test (W3, xong 13/10-15/10: pass 8/8 test B1-B8)
+- [x] **P4b** — eval worker change streams + fallback polling + TypeSafe Jev-1.14 (W3, xong 15/10: pass 10/10 trên MongoDB thật)
 - [x] **P5** — indexes + $percentile + bằng chứng explain (W4, xong 15/10: explain before/after chứng minh totalDocsExamined giảm rõ, kết quả lưu results/*.sample.json)
 - [x] **P6** — run_demo + README + tổng duyệt 3 lần PASS (W4, xong 15/10: 10 bước demo chạy trọn vẹn, checklist bước 9 PASS liên tiếp 3 lần)
-- [x] **P7** — dashboard Flask + SSE realtime 5 trang (ngoài đề cương, xong 15/10: API 200, SSE kết nối, pytest 8/8; trang Trực tiếp + xóa dữ liệu demo 15/10)
+- [x] **P7** — dashboard Flask + SSE realtime 7 trang + module NoSQL (ngoài đề cương, xong 15/10: Explain Plan COLLSCAN vs IXSCAN, WiredTiger stats, sandbox $jsonSchema bắt lỗi 121, Oplog Change Streams, $graphLookup cây trace; full suite 55/55 tests pass)
 
 ---
 

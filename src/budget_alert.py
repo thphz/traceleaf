@@ -7,7 +7,11 @@ Dac ta:
 """
 
 from datetime import datetime, timedelta, timezone
+import json
+import os
 from typing import Any
+import urllib.request
+import urllib.error
 
 from pymongo import MongoClient, ReturnDocument
 
@@ -83,7 +87,7 @@ def charge(workspace: str, amount_usd: float, *, trace_id: str | None = None) ->
                 DB.alerts.insert_one(alert_doc)
                 print(msg)
 
-    # Tang 3 (Circuit Breaker theo so span): kiem tra trace hien tai
+    # Tang 3 (Circuit Breaker theo so span va Early Semantic Loop): kiem tra trace hien tai
     if trace_id is not None:
         ok_spans = DB.spans.count_documents({
             "trace_id": trace_id,
@@ -91,8 +95,68 @@ def charge(workspace: str, amount_usd: float, *, trace_id: str | None = None) ->
         })
         if ok_spans >= config.CIRCUIT_BREAKER_MAX_SPANS:
             trip(workspace, "span_count_exceeded")
+        elif ok_spans >= 10:
+            # TypeSafe Jev-1.14 Primitive Choice: Early Circuit Breaker khi phat hien loop vo han
+            if check_semantic_loop_with_jev(trace_id):
+                trip(workspace, "semantic_loop_detected")
 
     return fired_levels
+
+
+def check_semantic_loop_with_jev(trace_id: str) -> bool:
+    """Kiem tra xem chuoi suy luan cua trace co bi ket vong lap (stuck loop) bang Jev-1.14 khong.
+
+    Dung primitive choice cua TypeSafe de danh gia:
+    ['progressing', 'stuck_loop'] voi chi phi $0.042/1M input, $0 output.
+    """
+    api_key = os.getenv("OPENROUTER_API_KEY")
+    if not api_key:
+        return False
+
+    spans = list(
+        DB.spans.find({"trace_id": trace_id}, {"operation_name": 1, "name": 1, "status": 1})
+        .sort("start_time", 1)
+        .limit(20)
+    )
+    if len(spans) < 10:
+        return False
+
+    names = [s.get("operation_name") or s.get("name") or "op" for s in spans]
+    summary = " -> ".join(names[-12:])
+
+    req_body = {
+        "model": "typesafe/jev-1.14",
+        "state": f"Recent sequence of agent operations: {summary}",
+        "questions": {
+            "loop_status": {
+                "type": "choice",
+                "instructions": "Determine if the agent is stuck in an infinite repetitive loop or progressing constructively.",
+                "criteria": {
+                    "stuck_loop": "Agent is repeating the exact same operations or tools with no forward progress",
+                    "progressing": "Agent is executing varied steps and making progress towards its goal",
+                },
+            }
+        },
+    }
+
+    req = urllib.request.Request(
+        "https://openrouter.ai/api/alpha/decisions",
+        data=json.dumps(req_body).encode("utf-8"),
+        headers={
+            "Authorization": f"Bearer {api_key}",
+            "Content-Type": "application/json",
+            "HTTP-Referer": "https://github.com/traceleaf",
+            "X-Title": "TraceLeaf Guardrails",
+        },
+    )
+
+    try:
+        with urllib.request.urlopen(req, timeout=3.0) as resp:
+            data = json.loads(resp.read().decode("utf-8"))
+            choice = data.get("answers", {}).get("loop_status", {}).get("choice")
+            return choice == "stuck_loop"
+    except Exception:
+        return False
 
 
 def is_open(workspace: str) -> bool:
