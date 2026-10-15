@@ -22,6 +22,11 @@ import os
 import shutil
 import subprocess
 import sys
+# Reconfigure stdout/stderr sang UTF-8 de tranh loi charmap encoding tren Windows console (cp1252)
+if hasattr(sys.stdout, "reconfigure"):
+    sys.stdout.reconfigure(encoding="utf-8", errors="replace")
+if hasattr(sys.stderr, "reconfigure"):
+    sys.stderr.reconfigure(encoding="utf-8", errors="replace")
 import threading
 import time
 from typing import Any
@@ -706,8 +711,6 @@ def step_8_index_benchmark() -> dict[str, Any]:
             "reduction": reduction_q2,
         },
     }
-    _save_sample("explain_before.sample.json", {"executionStats": exp1_before})
-    _save_sample("explain_after.sample.json", {"executionStats": exp1_after})
     _save_sample("step8_explain.sample.json", explain_data)
     return explain_data
 
@@ -758,7 +761,10 @@ def step_9_checklist() -> bool:
     levels = [a.get("level") for a in alerts]
     budget_ok = ("WARN_50" in levels) and ("CIRCUIT_BREAKER" in levels)
     no_dups = len(levels) == len(set(levels))
-    checks.append(("P4a: Budget canh bao phan tang dung moc spend & khong lap", budget_ok and no_dups, f"levels={levels} (spend 3.12/5.00 USD)"))
+    budget_doc = DB.budgets.find_one({"workspace_id": "ws_banking"})
+    curr_spend_val = budget_doc.get("current_spend_usd", 0.0) if budget_doc else 0.0
+    limit_val = budget_doc.get("budget_limit_usd", 5.0) if budget_doc else 5.0
+    checks.append(("P4a: Budget canh bao phan tang dung moc spend & khong lap", budget_ok and no_dups, f"levels={levels} (spend {curr_spend_val:.2f}/{limit_val:.2f} USD)"))
     # 7. P4a: Circuit breaker ngat o ca agent_loop
     cb_spans_count = DB.spans.count_documents({"status.code": "CIRCUIT_OPEN"})
     checks.append(("P4a: Circuit breaker ngat agent loop (spans CIRCUIT_OPEN > 0)", cb_spans_count == 10, f"circuit_open_spans={cb_spans_count}/10"))
@@ -817,8 +823,8 @@ def step_10_live_collector() -> dict[str, Any]:
         trace_ids = opencode_collector.collect(base_url, latest_session_id)
         print(f"[step 10] Da ingest thanh cong trace: {trace_ids}")
 
-        # Tinh phi trace that vua ingest
-        cost_engine.recompute_trace(trace_ids[0])
+        # Tinh phi that toan bo span cho trace vua ingest truoc khi bao cao
+        cost_engine.process_trace(trace_ids[0])
         trace_doc = DB.traces.find_one({"_id": trace_ids[0]})
         print(f"[step 10] Trace that: {trace_doc.get('_id')} | Workspace: {trace_doc.get('workspace_id')} | Cost: {trace_doc.get('total_cost_usd'):.5f} USD")
         return {"step": 10, "status": "ingested", "trace_id": trace_ids[0]}
@@ -829,6 +835,11 @@ def step_10_live_collector() -> dict[str, Any]:
 
 def main() -> None:
     """Entrypoint CLI cho orchestrator demo."""
+    # Dam bao console luon nhan UTF-8 khi khoi dong main
+    if hasattr(sys.stdout, "reconfigure"):
+        sys.stdout.reconfigure(encoding="utf-8", errors="replace")
+    if hasattr(sys.stderr, "reconfigure"):
+        sys.stderr.reconfigure(encoding="utf-8", errors="replace")
     parser = argparse.ArgumentParser(description="TraceLeaf End-to-End Demo Orchestrator (P6)")
     parser.add_argument("--step", type=int, default=None, choices=range(1, 11), help="Chay rieng mot buoc cu the (1..10) de debug")
     parser.add_argument("--traces", type=int, default=200, help="So luong traces mo phong (mac dinh: 200)")
