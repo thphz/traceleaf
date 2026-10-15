@@ -180,7 +180,7 @@ traceleaf/
 └── docs/                        # nghiên cứu, kế hoạch, đề cương
 ```
 
-> Trạng thái hiện tại (W2–W3): P1 xong; P2b xong (`opencode_collector.py`, OpenCode v2.0.26, `model_pricing.countDocuments() = 3`, live 155 spans tag `opencode`). P2 xong (`--traces 200` trên MongoDB thật: 803 spans, ca `agent_loop` đúng 60 span, deterministic). P4a xong (`src/budget_alert.py` + 7 tests B1–B7 pass trên MongoDB thật, 3 mốc cảnh báo không lặp, circuit breaker ngắt theo span count và burn rate, xong 13/10; nối cost_engine chờ P3). Các module còn lại triển khai theo roadmap bên dưới.
+> Trạng thái hiện tại (W2–W3): P1 xong; P2b xong (`opencode_collector.py`, OpenCode v2.0.26, `model_pricing.countDocuments() = 3`, live 155 spans tag `opencode`). P2 xong (`--traces 200` trên MongoDB thật: 803 spans, ca `agent_loop` đúng 60 span, deterministic). P4a xong (`src/budget_alert.py` + 7 tests B1–B7 pass trên MongoDB thật, 3 mốc cảnh báo không lặp, circuit breaker ngắt theo span count và burn rate, xong 13/10). P3 xong 15/10 (`src/cost_engine.py` + `tests/test_cost_engine.py`: pass 11/11 trên MongoDB thật, C1 = 0.00753; hook `charge()` đã nối P4a; `ws_test_p3` sạch, `ws_banking` nguyên vẹn). Các module còn lại (P4b–P6) triển khai theo roadmap bên dưới.
 
 
 **Vì sao tách `traces` / `spans`?** Một phiên agent dài có hàng trăm span — nhét chung sẽ chạm giới hạn **16MB BSON**.

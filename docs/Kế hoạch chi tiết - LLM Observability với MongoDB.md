@@ -69,7 +69,7 @@
 
 - [ ] **B2.1 — Chốt phương án lưu trữ (15/10).** Viết lại luận điểm chọn **Regular Document Collections** cho `traces`/`spans` (cập nhật linh hoạt `$set/$inc/$push` cho đánh giá bất đồng bộ, unique index, point lookup B-Tree tối ưu cho cây Trace); Time Series chỉ dành cho rollups tổng hợp — nội dung Bảng 3.
 - [x] **B2.2 — Thiết kế collections (15–17/10, xong 12/10).** Đặc tả 4 collections theo §4.1 (mục 4 file này): `traces`, `spans`, `model_pricing`, `budgets`. Viết script `01_collections.js` dùng `db.createCollection` + `$jsonSchema` validator; script `03_seed.js` nạp bảng giá gpt-4o (mẫu: uncached 2.50 / cache_read 1.25 / cache_write 2.50 / output 10.00 / reasoning 10.00 USD per 1M token, có `effective_from/to`) và một trace mẫu dạng banking agent.
-- [ ] **B2.3 — Module tính chi phí `cost_engine.py` (17–19/10).** Cài đặt công thức 4.1–4.4 (đặc tả §4.2 file này), gồm: tra giá theo cửa sổ thời gian `effective_from ≤ t < effective_to` + khớp `model_pattern`; tính chi phí span; cộng dồn về trace (`$inc total_cost_usd`). Viết unit test với case kiểm chứng ở §4.2.
+- [x] **B2.3 — Module tính chi phí `cost_engine.py` (17–19/10, xong 15/10).** Cài đặt công thức 4.1–4.4 (đặc tả §4.2 file này), gồm: tra giá theo cửa sổ thời gian `effective_from ≤ t < effective_to` + khớp `model_pattern`; tính chi phí span; cộng dồn về trace (`$inc total_cost_usd`). Pass 11/11 trên MongoDB thật (C1 = 0.00753).
 - [ ] **B2.4 — Chạy thử ghi span + tính chi phí (19–20/10).** Simulator sinh 100–200 spans (có cache hit/miss, có reasoning tokens); kiểm tra tổng chi phí trace khớp tổng các span.
 - [ ] **B2.4b — Collector OpenCode thật (18–19/10).** Cài OpenCode + chạy `opencode serve` (REST `127.0.0.1:4096`, API v2 prefix `/api/*`, đặc tả đối chiếu tại §2.4 Kế hoạch triển khai); viết `opencode_collector.py` kéo `GET /api/session/:id/message` (phân trang `cursor.next`) và ánh xạ: session → trace, message assistant → span LLM (usage từ tokens `input/output/reasoning` + `cache.read/write`; `input_tokens = input + cache.read` vì OpenCode không gộp cache vào input), tool part → span TOOL; lưu cả chi phí OpenCode tự báo để đối chiếu với cost_engine.
 - [ ] **B2.5 — Viết bản thảo chương 4 (20–21/10).** Sao chép lược đồ JSON, bảng giá, công thức vào báo cáo; công thức dùng trình diễn toán thật (OMML), đánh số (4.1)–(4.4).
@@ -86,7 +86,7 @@
 
 **Khối công việc:**
 
-- [ ] **B3.1 — Cơ chế cảnh báo ngân sách 3 tầng (22–24/10).** (module + test xong 13/10; nối cost_engine chờ P3). Cài đặt theo đặc tả §4.3: (1) `$inc` nguyên tử `current_spend_usd` sau mỗi span hoàn tất tính chi phí; (2) kiểm tra ngưỡng 50% / 80% / 100% ngân sách → ghi sự kiện cảnh báo (mock webhook/Slack: in log hoặc ghi collection `alerts`); (3) burn-rate anomaly + circuit breaker — đếm span/trace, nếu vượt ngưỡng (ví dụ > 50 span/trace hoặc tốc độ chi tiêu > X USD/phút) thì chặn simulated provider.
+- [ ] **B3.1 — Cơ chế cảnh báo ngân sách 3 tầng (22–24/10).** (module + test xong 13/10; hook cost_engine đã nối và pass live trên `ws_test_p3` 15/10, demo liên hoàn full chờ P6). Cài đặt theo đặc tả §4.3: (1) `$inc` nguyên tử `current_spend_usd` sau mỗi span hoàn tất tính chi phí; (2) kiểm tra ngưỡng 50% / 80% / 100% ngân sách → ghi sự kiện cảnh báo (mock webhook/Slack: in log hoặc ghi collection `alerts`); (3) burn-rate anomaly + circuit breaker — đếm span/trace, nếu vượt ngưỡng (ví dụ > 50 span/trace hoặc tốc độ chi tiêu > X USD/phút) thì chặn simulated provider.
 - [ ] **B3.2 — Pipeline đánh giá bất đồng bộ (24–26/10).** Cài đặt theo đặc tả §4.4: span ghi với `evaluations.status = "pending"`; worker tiêu thụ sự kiện (dùng **MongoDB Change Streams** thay Kafka trong phạm vi đồ án — xem §4.4); NLI kiểm tra "100% lưu lượng" (dùng mô hình chấm điểm mô phỏng hoặc cross-encoder nhẹ chạy CPU); LLM-judge lấy mẫu 10%; khi phát hiện ảo giác → `$set` cờ trên span **và** `has_hallucination: true` trên trace cha. NLI/judge chấm trên **nội dung thật** (text phản hồi của mô hình trong session OpenCode do collector B2.4b thu về).
 - [ ] **B3.3 — Sơ đồ kiến trúc tổng quan (26–27/10).** Vẽ/dùng ảnh kiến trúc 4 làn: AI app → OTel/OpenInference collector → MongoDB (+hàng đợi) → worker đánh giá/cảnh báo chi phí → dashboard + S3 lifecycle. Chèn vào báo cáo (nếu chèn hình phải bổ sung lại trang DANH MỤC HÌNH).
 - [ ] **B3.4 — Viết bản thảo chương 5 (27–28/10).** Gồm bảng so sánh NLI vs LLM-as-a-Judge (Bảng 4), mô tả pipeline sự kiện và 3 tầng cảnh báo.
@@ -265,7 +265,7 @@ traceleaf/
 ├── tests/
 │   ├── test_opencode_collector.py  # 6 case ánh xạ + idempotency + cursor (P2b, ĐÃ CÓ)
 │   ├── fixtures/                   # snapshot API v2 thật (P2b, ĐÃ CÓ)
-│   ├── test_cost_engine.py      # 4 case công thức (C1 = 0.00753)
+│   ├── test_cost_engine.py      # 4 case công thức (C1 = 0.00753) (P3, ĐÃ CÓ)
 │   └── test_budget_alert.py     # ngưỡng 50/80/100 không lặp (P4a, ĐÃ CÓ)
 ├── run_demo.py                  # orchestrator end-to-end
 └── results/                     # kết quả chạy (bảng, explain) đưa vào báo cáo
@@ -314,7 +314,7 @@ Nguyên tắc làm việc: mỗi tuần mỗi người nộp phần việc trư�
 - [ ] Đủ bộ chỉ mục mục 4.5 + pipeline `$percentile` chạy ra kết quả.
 
 **Chương trình (C):**
-- [ ] cost_engine đạt case kiểm chứng §4.2; đổi bảng giá theo thời gian cho kết quả khác.
+- [x] cost_engine đạt case kiểm chứng §4.2; đổi bảng giá theo thời gian cho kết quả khác. (xong 15/10: pass 11/11 trên MongoDB thật)
 - [x] budget_alert bắn đúng 3 mốc, không lặp; circuit breaker hoạt động ở ca lặp vô hạn. (module + test B1–B7 xong 13/10; nối cost_engine chờ P3)
 - [ ] eval_worker cập nhật span pending → completed và set cờ trace cha, không chặn luồng ghi.
 - [x] Collector OpenCode ingest session thật: số span khớp số message; chênh lệch chi phí so với số OpenCode tự báo được giải thích (bảng giá). (xong 12/10, OpenCode v2.0.26, 155 spans tag `opencode`)
