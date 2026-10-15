@@ -91,3 +91,18 @@ def test_pricing_lists_seven(client):
     d = client.get("/api/pricing").get_json()
     assert len(d) == 7
     assert {p["provider"] for p in d} >= {"openai", "zai", "openrouter"}
+
+
+def test_oc_status_shape(client):
+    d = client.get("/api/oc/status").get_json()
+    assert "reachable" in d
+
+
+def test_oc_ingest_validation(client):
+    assert client.post("/api/oc/ingest", json={}).status_code == 400
+
+
+def test_oc_ingest_unreachable_502(client, monkeypatch):
+    monkeypatch.setenv("OPENCODE_BASE_URL", "http://127.0.0.1:9")
+    r = client.post("/api/oc/ingest", json={"session_id": "ses_missing"})
+    assert r.status_code == 502

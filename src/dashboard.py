@@ -11,6 +11,7 @@ from __future__ import annotations
 import argparse
 from datetime import datetime, timezone
 import json
+import os
 import sys
 import time
 from pathlib import Path
@@ -28,6 +29,8 @@ from pymongo import MongoClient
 import pymongo.errors
 
 from src import config
+from src import opencode_collector as oc_collector
+from src import cost_engine, eval_worker
 
 BASE_DIR = Path(__file__).resolve().parent.parent
 app = Flask(
@@ -56,7 +59,7 @@ def _jsonable(doc: Any) -> Any:
 
 
 def _overview() -> dict[str, Any]:
-    budget = DB.budgets.find_one({"workspace_id": "ws_banking"}) or {}
+    budget = DB.budgets.find_one({"workspace_id": "ws_banking"}) or DB.budgets.find_one({}) or {}
     limit = float(budget.get("budget_limit_usd", config.BUDGET_LIMIT_USD))
     spend = float(budget.get("current_spend_usd", 0.0))
     top = list(
@@ -264,6 +267,76 @@ def _event_stream():
 def api_events():
     return Response(stream_with_context(_event_stream()), mimetype="text/event-stream",
                     headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"})
+
+
+def _oc_base() -> str:
+    """Base URL OpenCode server (bien runtime tuy chon, ngoai 8 bien .env)."""
+    return os.getenv("OPENCODE_BASE_URL", "http://127.0.0.1:4096")
+
+
+@app.get("/api/oc/status")
+def api_oc_status():
+    """Trang thai ket noi OpenCode server (khong lo secret)."""
+    try:
+        sessions = oc_collector._list_sessions(_oc_base())
+        return jsonify({"reachable": True, "sessions": len(sessions),
+                        "auth_configured": bool(os.getenv("OPENCODE_SERVER_PASSWORD"))})
+    except Exception as exc:
+        return jsonify({"reachable": False, "error": str(exc)[:200]})
+
+
+@app.get("/api/oc/sessions")
+def api_oc_sessions():
+    """Liet ke session live tren OpenCode server (moi nhat truoc)."""
+    try:
+        sessions = oc_collector._list_sessions(_oc_base())
+    except Exception as exc:
+        return jsonify({"error": str(exc)[:200]}), 502
+    sessions.sort(key=lambda s: (s.get("time") or {}).get("updated", 0), reverse=True)
+    out = [{
+        "id": s.get("id"), "title": s.get("title"),
+        "model": (s.get("model") or {}).get("id"),
+        "cost": s.get("cost"), "updated": (s.get("time") or {}).get("updated"),
+        "tracked": DB.traces.count_documents({"_id": f"tr_oc_{s.get('id')}"}) > 0,
+    } for s in sessions[:50]]
+    return jsonify(_jsonable(out))
+
+
+@app.post("/api/oc/ingest")
+def api_oc_ingest():
+    """Bat dung session dang chay: ingest -> dam bao budget -> tinh cost -> worker cham."""
+    data = request.get_json(force=True, silent=True) or {}
+    session_id = data.get("session_id")
+    if not session_id:
+        return jsonify({"error": "session_id is required"}), 400
+    try:
+        trace_ids = oc_collector.collect(_oc_base(), None if session_id == "latest" else session_id)
+    except Exception as exc:
+        return jsonify({"error": str(exc)[:300]}), 502
+    tid = trace_ids[0]
+    DB.budgets.update_one(
+        {"workspace_id": "ws_opencode"},
+        {"$setOnInsert": {"workspace_id": "ws_opencode", "budget_limit_usd": config.BUDGET_LIMIT_USD,
+                          "current_spend_usd": 0.0, "cycle_start": None, "cycle_end": None,
+                          "alert_thresholds": list(config.ALERT_THRESHOLDS),
+                          "triggered": [], "circuit_breaker_open": False}},
+        upsert=True,
+    )
+    cost = cost_engine.process_trace(tid)
+    done = eval_worker.poll_once(batch_filter=tid)
+    spans = list(DB.spans.find({"trace_id": tid}))
+    reported = round(sum(float((s.get("io") or {}).get("metadata", {}).get("opencode_reported_cost") or 0)
+                         for s in spans if s.get("span_kind") == "LLM"), 8)
+    flags = sum(1 for s in spans if ((s.get("evaluations") or {}).get("hallucination") or {}).get("flag"))
+    return jsonify(_jsonable({
+        "trace_id": tid, "spans": len(spans),
+        "llm": sum(1 for s in spans if s.get("span_kind") == "LLM"),
+        "tool": sum(1 for s in spans if s.get("span_kind") == "TOOL"),
+        "computed_cost_usd": cost["total_cost_usd"],
+        "reported_cost_usd": reported,
+        "worker_processed": done,
+        "hallucination_flags": flags,
+    }))
 
 
 def main() -> None:

@@ -16,6 +16,7 @@
       <button data-page="hal">⚑ <span>Ảo giác</span></button>
       <button data-page="budget">◉ <span>Ngân sách</span></button>
       <button data-page="pricing">₫ <span>Bảng giá</span></button>
+      <button data-page="live">● <span>Trực tiếp</span></button>
     </nav>
     <div class="side-foot">
       <div class="live" id="live"><i></i><span>realtime: ngắt</span></div>
@@ -63,6 +64,15 @@
       <div id="pricingBox"></div>
       <h2>Máy tính thử (C1: input 2100 / cache_read 1536 / output 420)</h2>
       <div class="card"><div id="calcBox"></div></div>
+    </section>
+    <section class="page" id="page-live">
+      <h1>Phiên trực tiếp</h1>
+      <p class="sub">Bắt đúng session OpenCode đang chạy (qua <span class="mono">opencode serve</span>) → ingest → tính cost → worker chấm → hiển thị.</p>
+      <div class="card"><div id="ocStatus"></div></div>
+      <h2>Sessions trên server</h2>
+      <div id="ocSessions"></div>
+      <h2>Kết quả theo dõi</h2>
+      <div id="ocResult"><div class="empty">Chưa theo dõi session nào.</div></div>
     </section>
   </main>
 </div>

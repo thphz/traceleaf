@@ -448,7 +448,7 @@ Ràng buộc bắt buộc tại các "mối nối":
 - [x] **P4b** — eval worker change streams + fallback polling (W3, xong 15/10: pass 9/9 trên MongoDB thật)
 - [x] **P5** — indexes + $percentile + bằng chứng explain (W4, xong 15/10: explain before/after chứng minh totalDocsExamined giảm rõ, kết quả lưu results/*.sample.json)
 - [x] **P6** — run_demo + README + tổng duyệt 3 lần PASS (W4, xong 15/10: 10 bước demo chạy trọn vẹn, checklist bước 9 PASS liên tiếp 3 lần)
-- [x] **P7** — dashboard Flask + SSE realtime 5 trang (ngoài đề cương, xong 15/10: API 200, SSE kết nối, pytest 8/8)
+- [x] **P7** — dashboard Flask + SSE realtime 5 trang (ngoài đề cương, xong 15/10: API 200, SSE kết nối, pytest 8/8; trang Trực tiếp + xóa dữ liệu demo 15/10)
 
 ---
 

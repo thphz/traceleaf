@@ -143,7 +143,33 @@ function connectSSE() {
   es.addEventListener("tick", () => loadOverview());
 }
 function loadPage(p) {
-  ({ overview: loadOverview, traces: loadTraces, hal: loadHal, budget: loadBudget, pricing: loadPricing })[p]();
+  ({ overview: loadOverview, traces: loadTraces, hal: loadHal, budget: loadBudget, pricing: loadPricing, live: loadLive })[p]();
+}
+
+// --- Live: bat session OpenCode dang chay ---
+async function loadLive() {
+  let st;
+  try { st = await (await fetch("/api/oc/status")).json(); }
+  catch { st = { reachable: false, error: "không nối được backend" }; }
+  $("ocStatus").innerHTML = st.reachable
+    ? `Server: ${pill("trực tuyến", "ok")} · ${st.sessions} sessions · Auth: ${st.auth_configured ? "đã cấu hình" : "chưa (OPENCODE_SERVER_PASSWORD)"}`
+    : `<div class="empty">Chưa nối được OpenCode server (${st.error || ""}). Hãy chạy <span class="mono">opencode serve</span> rồi đặt OPENCODE_SERVER_PASSWORD trước khi mở dashboard.</div>`;
+  if (!st.reachable) { $("ocSessions").innerHTML = ""; return; }
+  const rows = await (await fetch("/api/oc/sessions")).json();
+  $("ocSessions").innerHTML = `<table><thead><tr><th>Session</th><th>Tiêu đề</th><th>Model</th><th class="n">Cost</th><th>Cập nhật</th><th></th></tr></thead><tbody>` +
+    rows.map((s) => `<tr><td class="mono">${String(s.id).slice(0, 18)}…</td><td>${(s.title || "").slice(0, 50)}</td><td class="mono">${s.model || ""}</td><td class="n num">${s.cost == null ? "-" : Number(s.cost).toFixed(5)}</td><td>${s.updated ? new Date(s.updated).toLocaleString("vi-VN") : "-"}</td><td>${s.tracked ? pill("đã theo dõi", "info") : `<button class="btn primary" data-track="${s.id}">Theo dõi</button>`}</td></tr>`).join("") + `</tbody></table>`;
+  document.querySelectorAll("#ocSessions [data-track]").forEach((b) => b.addEventListener("click", () => trackSession(b.dataset.track)));
+}
+async function trackSession(id) {
+  $("ocResult").innerHTML = `<div class="empty">Đang ingest + chấm ${id}…</div>`;
+  const r = await fetch("/api/oc/ingest", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ session_id: id }) });
+  const d = await r.json();
+  if (!r.ok) { $("ocResult").innerHTML = `<div class="empty">Lỗi: ${d.error}</div>`; return; }
+  $("ocResult").innerHTML = `<div class="card"><h3 class="mono">${d.trace_id}</h3>
+    <p>Spans: <b class="num">${d.spans}</b> (${d.llm} LLM + ${d.tool} TOOL) · Tính được: <b class="num">${Number(d.computed_cost_usd).toFixed(5)} USD</b> · OpenCode báo: <b class="num">${d.reported_cost_usd} USD</b> · Worker xử lý: <b class="num">${d.worker_processed}</b> · Cờ ảo giác: <b class="num">${d.hallucination_flags}</b></p>
+    <p><button class="btn" id="ocOpen">Mở cây trace</button> <button class="btn" id="ocReload">Tải lại danh sách</button></p></div>`;
+  $("ocOpen").addEventListener("click", () => openTrace(d.trace_id));
+  $("ocReload").addEventListener("click", loadLive);
 }
 loadOverview(); connectSSE();
 setInterval(() => { if (document.querySelector("#page-overview").classList.contains("active")) loadOverview(); }, 10000);

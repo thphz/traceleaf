@@ -31,6 +31,7 @@
 - [Yêu cầu hệ thống](#️-yêu-cầu-hệ-thống)
 - [Cài đặt nhanh](#-cài-đặt-nhanh)
 - [Chạy demo end-to-end](#-chạy-demo-end-to-end)
+- [Dashboard realtime & dùng thật](#️-dashboard-realtime--dùng-thật)
 - [Kiểm thử & bất biến](#-kiểm-thử--bất-biến)
 - [Hiệu năng & mở rộng](#-hiệu-năng--mở-rộng)
 - [Nguồn telemetry thật từ OpenCode](#-nguồn-telemetry-thật-từ-opencode)
@@ -277,6 +278,26 @@ python run_demo.py --step 3   # chạy riêng bước 3 để debug
 | Ảo giác | `hallucination` | 5 span mâu thuẫn ngữ cảnh | Worker gắn cờ |
 | Biên giá | `pricing_boundary` | 2 span giống hệt trước/sau `2026-10-01` | Giá động Q2 > Q3 |
 
+
+---
+
+## 🖥️ Dashboard realtime & dùng thật (P7)
+
+```powershell
+.venv\Scripts\python -m src.dashboard --port 5000   # mở http://127.0.0.1:5000
+```
+
+6 trang: Tổng quan · Traces · Ảo giác (duyệt đúng/sai) · Ngân sách (mở lại breaker khi kẹt) · Bảng giá (+ máy tính C1) · **Trực tiếp** (bắt session OpenCode đang chạy để đánh giá).
+
+Dùng thật với session live:
+
+```powershell
+opencode serve                                        # server REST 127.0.0.1:4096 (tự sinh password, xem log)
+$env:OPENCODE_SERVER_PASSWORD="<password trong log serve>"
+.venv\Scripts\python -m src.dashboard --port 5000   # trang Trực tiếp → Theo dõi đúng session ID
+```
+
+ ingestion tự tạo budget `ws_opencode`, tính cost, chấm worker và đối chiếu với số OpenCode tự báo. DB hiện tại đã xóa dữ liệu demo — chạy lại `python run_demo.py` để khôi phục khi cần.
 
 ---
 
