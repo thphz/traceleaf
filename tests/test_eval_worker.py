@@ -1,0 +1,395 @@
+"""Test suite P4b: eval_worker danh gia ao giac bat dong bo.
+
+Gom 2 phan:
+1. Unit tinh khiet (khong can MongoDB, chay luon pass < 1s):
+   - nli_score deterministic theo seed.
+   - ca hallucination >= 0.5 (flag True).
+   - ca normal < 0.5 (flag False).
+   - should_sample deterministic + 100% voi span loi.
+   - judge rationale sinh dung noi dung CoT.
+2. DB that tren workspace ws_test_p4b:
+   - skip neu khong the ket noi MongoDB.
+   - live 1 trace hallucination -> span completed + trace cha has_hallucination: True.
+   - live 1 trace normal -> span completed + trace cha has_hallucination: False.
+   - startup_cleanup reset processing cu > 60s ve pending.
+   - poll_once xu ly toan bo span pending.
+   - fixture don dep sach workspace ws_test_p4b (0 leftovers), ws_banking nguyen ven.
+"""
+
+from datetime import datetime, timedelta, timezone
+from typing import Any
+
+import pytest
+from pymongo import MongoClient
+from pymongo.errors import ConnectionFailure, ServerSelectionTimeoutError
+
+from src import config
+from src import eval_worker as ew
+
+TEST_WS = "ws_test_p4b"
+TEST_TRACE_PREFIX = "tr_test_p4b_"
+TEST_SPAN_PREFIX = "sp_test_p4b_"
+
+
+# ==============================================================================
+# PHAN 1: UNIT TEST TINH KHIET (KHONG CAN MONGODB)
+# ==============================================================================
+
+def test_unit_nli_score_deterministic():
+    """NLI score phai tat dinh: cung span_id va seed tra cung mot gia tri moi lan."""
+    span = {
+        "_id": "sp_unit_001",
+        "span_kind": "LLM",
+        "io": {"metadata": {"expected_hallucination": False}},
+    }
+    first = ew.nli_score(span, seed=42)
+    for _ in range(10):
+        assert ew.nli_score(span, seed=42) == first
+
+
+def test_unit_nli_score_hallucination_above_threshold():
+    """Ca expected_hallucination = True phai cho score >= 0.5 (khoang [0.70, 0.95])."""
+    span_meta = {
+        "_id": "sp_unit_hal_01",
+        "span_kind": "LLM",
+        "io": {"metadata": {"expected_hallucination": True}},
+    }
+    score = ew.nli_score(span_meta, seed=42)
+    assert 0.5 <= score <= 1.0
+    assert 0.70 <= score <= 0.95
+
+    # Test cac bien the metadata khac (tags, metadata phang)
+    span_tags = {
+        "_id": "sp_unit_hal_02",
+        "span_kind": "LLM",
+        "tags": ["simulated", "hallucination"],
+    }
+    assert ew.nli_score(span_tags, seed=42) >= 0.5
+
+
+def test_unit_nli_score_normal_below_threshold():
+    """Ca expected_hallucination = False hoac khong co phai cho score < 0.5 (khoang [0.02, 0.20])."""
+    span_normal = {
+        "_id": "sp_unit_norm_01",
+        "span_kind": "LLM",
+        "io": {"metadata": {"expected_hallucination": False}},
+    }
+    score = ew.nli_score(span_normal, seed=42)
+    assert 0.0 <= score < 0.5
+    assert 0.02 <= score <= 0.20
+
+    span_empty_meta = {
+        "_id": "sp_unit_norm_02",
+        "span_kind": "LLM",
+        "io": {},
+    }
+    assert ew.nli_score(span_empty_meta, seed=42) < 0.5
+
+
+def test_unit_should_sample_deterministic_and_error():
+    """should_sample phai tat dinh; span loi status.code == 'ERROR' phai luon duoc lay mau 100%."""
+    error_span = {
+        "_id": "sp_unit_err_01",
+        "status": {"code": "ERROR"},
+    }
+    # Span loi luon tra ve True bat ke seed hay ty le
+    assert ew.should_sample(error_span, seed=42) is True
+    assert ew.should_sample(error_span, seed=999) is True
+
+    normal_span = {
+        "_id": "sp_unit_norm_samp_01",
+        "status": {"code": "OK"},
+    }
+    # Tinh tat dinh voi cung span va seed
+    res1 = ew.should_sample(normal_span, seed=42)
+    res2 = ew.should_sample(normal_span, seed=42)
+    assert res1 == res2
+
+
+def test_unit_judge_rationale_contents():
+    """Judge CoT tra ve ly do phu hop voi loai span."""
+    hal_span = {
+        "_id": "sp_unit_j_01",
+        "io": {"metadata": {"expected_hallucination": True}},
+        "status": {"code": "OK"},
+    }
+    rationale_hal = ew.judge(hal_span, seed=42)
+    assert "contradicts" in rationale_hal or "discrepancy" in rationale_hal
+
+    norm_span = {
+        "_id": "sp_unit_j_02",
+        "io": {"metadata": {"expected_hallucination": False}},
+        "status": {"code": "OK"},
+    }
+    rationale_norm = ew.judge(norm_span, seed=42)
+    assert "aligned" in rationale_norm
+
+
+def test_unit_evaluate_with_jev_mocked(monkeypatch):
+    """Kiem tra tich hop TypeSafe Jev-1.14 khi co API key va response JSON hop le."""
+    monkeypatch.setenv("OPENROUTER_API_KEY", "sk-or-test-mock-key")
+
+    class FakeResponse:
+        def __enter__(self):
+            return self
+
+        def __exit__(self, exc_type, exc_val, exc_tb):
+            pass
+
+        def read(self):
+            # Jev primitive noul tra ve { "answers": { "is_hallucination": { "noul": 0.15 } } }
+            return b'{"answers":{"is_hallucination":{"type":"noul","noul":0.15}}}'
+
+    def fake_urlopen(req, timeout=3.5):
+        assert "openrouter.ai/api/alpha/decisions" in req.full_url
+        assert "typesafe/jev-1.14" in req.data.decode("utf-8")
+        return FakeResponse()
+
+    monkeypatch.setattr(ew.urllib.request, "urlopen", fake_urlopen)
+
+    span = {
+        "_id": "sp_jev_test_01",
+        "io": {
+            "input": {"messages": [{"role": "user", "content": "What is Python?"}]},
+            "output": {"content": "Python is a programming language."},
+        },
+    }
+
+    res = ew.evaluate_with_jev(span)
+    assert res is not None
+    assert res["model"] == "typesafe/jev-1.14"
+    assert res["score"] == 0.15
+    assert res["flag"] is False
+    assert res["evaluator_type"] == "typesafe_system_one"
+
+    err_span = {
+        "_id": "sp_unit_j_03",
+        "status": {"code": "ERROR"},
+    }
+    rationale_err = ew.judge(err_span, seed=42)
+    assert "ERROR" in rationale_err
+
+
+# ==============================================================================
+# PHAN 2: INTEGRATION TEST TREN MONGODB THAT (WORKSPACE ws_test_p4b)
+# ==============================================================================
+
+@pytest.fixture(scope="session")
+def mongo_client():
+    """Ket noi MongoClient voi timeout ngan de skip test neu MongoDB khong kha dung."""
+    client = MongoClient(config.MONGO_URI, serverSelectionTimeoutMS=2000)
+    try:
+        client.admin.command("ping")
+    except (ServerSelectionTimeoutError, ConnectionFailure):
+        pytest.skip("MongoDB khong the ket noi — bo qua test eval_worker tren DB that")
+    return client
+
+
+@pytest.fixture()
+def fast_latency(monkeypatch):
+    """Monkeypatch ham do tre mo phong de test chay tuc thi."""
+    monkeypatch.setattr(ew, "_simulate_latency", lambda *a, **k: 0.0)
+
+
+@pytest.fixture()
+def clean_workspace(mongo_client, fast_latency):
+    """Fixture khoi tao va don dep workspace test ws_test_p4b, bao toan ws_banking."""
+    db = mongo_client[config.DB_NAME]
+
+    # Ghi nhan trang thai ban dau cua ws_banking de kiem tra tinh nguyen ven
+    banking_traces_before = db.traces.count_documents({"workspace_id": "ws_banking"})
+    banking_spans_before = db.spans.count_documents({"trace_id": {"$regex": "^tr_"}})
+
+    def _cleanup():
+        db.traces.delete_many({"workspace_id": TEST_WS})
+        db.traces.delete_many({"_id": {"$regex": f"^{TEST_TRACE_PREFIX}"}})
+        db.spans.delete_many({"_id": {"$regex": f"^{TEST_SPAN_PREFIX}"}})
+
+    # Don dep truoc khi chay test
+    _cleanup()
+
+    yield db
+
+    # Teardown: don dep va kiem tra khong de lai rac tren DB
+    _cleanup()
+
+    leftover_traces = db.traces.count_documents({"workspace_id": TEST_WS})
+    leftover_spans = db.spans.count_documents({"_id": {"$regex": f"^{TEST_SPAN_PREFIX}"}})
+    assert leftover_traces == 0, f"Rac ton dong: {leftover_traces} traces trong {TEST_WS}"
+    assert leftover_spans == 0, f"Rac ton dong: {leftover_spans} spans trong {TEST_WS}"
+
+    # Bao toan ws_banking khong bi can thiep
+    banking_traces_after = db.traces.count_documents({"workspace_id": "ws_banking"})
+    assert banking_traces_after == banking_traces_before, "ws_banking bi thay doi so luong trace!"
+
+
+def _insert_test_trace(db, trace_id: str, *, has_hallucination: bool = False) -> dict[str, Any]:
+    """Tao mot document trace hop le voi validator P1 cho workspace ws_test_p4b."""
+    now = datetime.now(timezone.utc)
+    doc = {
+        "_id": trace_id,
+        "workspace_id": TEST_WS,
+        "project_id": "proj_test_p4b",
+        "conversation_id": "conv_test_p4b",
+        "session_id": "sess_test_p4b",
+        "user_id": "user_p4b",
+        "start_time": now,
+        "end_time": now + timedelta(seconds=2),
+        "duration_ms": 2000,
+        "status": "success",
+        "root_span_id": f"sp_{trace_id}_root",
+        "total_tokens": {"input": 1200, "output": 400, "cache_read": 0, "cache_write": 0, "reasoning": 0},
+        "total_cost_usd": 0.005,
+        "has_error": False,
+        "has_hallucination": has_hallucination,
+        "tags": ["test", "p4b"],
+        "created_at": now,
+    }
+    db.traces.insert_one(doc)
+    return doc
+
+
+def _insert_test_span(
+    db,
+    span_id: str,
+    trace_id: str,
+    *,
+    is_hallucination: bool = False,
+    status_code: str = "OK",
+    eval_status: str = "pending",
+    claimed_at: datetime | None = None,
+) -> dict[str, Any]:
+    """Tao mot document span hop le voi validator P1 cho test."""
+    now = datetime.now(timezone.utc)
+    eval_obj: dict[str, Any] = {"status": eval_status}
+    if claimed_at is not None:
+        eval_obj["claimed_at"] = claimed_at
+
+    doc = {
+        "_id": span_id,
+        "trace_id": trace_id,
+        "parent_span_id": None,
+        "span_kind": "LLM",
+        "operation_name": "chat",
+        "start_time": now,
+        "end_time": now + timedelta(milliseconds=800),
+        "duration_ms": 800,
+        "provider": "openai",
+        "model_config": {"response_model": "gpt-4o"},
+        "latency_metrics": {"ttft_ms": 200, "total_ms": 800},
+        "usage": {"input_tokens": 800, "output_tokens": 200, "cache_read_tokens": 0, "cache_write_tokens": 0, "reasoning_tokens": 0},
+        "cost_usd": 0.003,
+        "io": {
+            "input": {"messages": [{"role": "user", "content": "Analyze portfolio liquidity."}]},
+            "output": {"content": "Liquidity analysis response."},
+            "metadata": {"expected_hallucination": is_hallucination},
+        },
+        "evaluations": eval_obj,
+        "status": {"code": status_code},
+        "tags": ["test", "p4b"],
+        "created_at": now,
+    }
+    db.spans.insert_one(doc)
+    return doc
+
+
+def test_db_live_hallucination_span_and_parent_trace(clean_workspace):
+    """Live 1 trace hallucination: span completed + trace cha has_hallucination: True."""
+    db = clean_workspace
+    trace_id = f"{TEST_TRACE_PREFIX}hal_01"
+    span_id = f"{TEST_SPAN_PREFIX}hal_span_01"
+
+    _insert_test_trace(db, trace_id, has_hallucination=False)
+    span_doc = _insert_test_span(db, span_id, trace_id, is_hallucination=True)
+
+    # Xu ly span
+    update_result = ew.process_span(span_doc, seed=42)
+
+    # Kiem tra ket qua tren span
+    updated_span = db.spans.find_one({"_id": span_id})
+    assert updated_span is not None
+    assert updated_span["evaluations"]["status"] == "completed"
+    assert updated_span["evaluations"]["hallucination"]["flag"] is True
+    assert updated_span["evaluations"]["hallucination"]["score"] >= 0.5
+    assert updated_span["evaluations"]["hallucination"]["model"] == config.NLI_MODEL_NAME
+    assert updated_span["evaluations"]["hallucination"]["evaluator_type"] == "nli_classifier"
+
+    # Kiem tra trace cha duoc bat co has_hallucination = True
+    parent_trace = db.traces.find_one({"_id": trace_id})
+    assert parent_trace is not None
+    assert parent_trace["has_hallucination"] is True
+
+
+def test_db_live_normal_span_leaves_parent_trace_false(clean_workspace):
+    """Live 1 trace normal: span completed + flag False + trace cha van False."""
+    db = clean_workspace
+    trace_id = f"{TEST_TRACE_PREFIX}norm_01"
+    span_id = f"{TEST_SPAN_PREFIX}norm_span_01"
+
+    _insert_test_trace(db, trace_id, has_hallucination=False)
+    span_doc = _insert_test_span(db, span_id, trace_id, is_hallucination=False)
+
+    ew.process_span(span_doc, seed=42)
+
+    updated_span = db.spans.find_one({"_id": span_id})
+    assert updated_span is not None
+    assert updated_span["evaluations"]["status"] == "completed"
+    assert updated_span["evaluations"]["hallucination"]["flag"] is False
+    assert updated_span["evaluations"]["hallucination"]["score"] < 0.5
+
+    parent_trace = db.traces.find_one({"_id": trace_id})
+    assert parent_trace is not None
+    assert parent_trace["has_hallucination"] is False
+
+
+def test_db_startup_cleanup_resets_stuck_processing(clean_workspace):
+    """startup_cleanup phai reset cac span processing qua 60s ve pending."""
+    db = clean_workspace
+    trace_id = f"{TEST_TRACE_PREFIX}cleanup_01"
+    span_id = f"{TEST_SPAN_PREFIX}stuck_01"
+
+    _insert_test_trace(db, trace_id)
+    # Span bi ket processing cach day 120 giay
+    stuck_time = datetime.now(timezone.utc) - timedelta(seconds=120)
+    _insert_test_span(db, span_id, trace_id, eval_status="processing", claimed_at=stuck_time)
+
+    # Chay startup cleanup
+    reclaimed = ew.startup_cleanup(db, timeout_s=60)
+    assert reclaimed >= 1
+
+    updated_span = db.spans.find_one({"_id": span_id})
+    assert updated_span is not None
+    assert updated_span["evaluations"]["status"] == "pending"
+
+
+def test_db_poll_once_batch_processing(clean_workspace):
+    """poll_once quet va xu ly tat ca pending spans trong workspace test."""
+    db = clean_workspace
+    trace_hal_id = f"{TEST_TRACE_PREFIX}batch_hal"
+    trace_norm_id = f"{TEST_TRACE_PREFIX}batch_norm"
+
+    _insert_test_trace(db, trace_hal_id, has_hallucination=False)
+    _insert_test_trace(db, trace_norm_id, has_hallucination=False)
+
+    _insert_test_span(db, f"{TEST_SPAN_PREFIX}batch_01", trace_hal_id, is_hallucination=True)
+    _insert_test_span(db, f"{TEST_SPAN_PREFIX}batch_02", trace_norm_id, is_hallucination=False)
+    _insert_test_span(db, f"{TEST_SPAN_PREFIX}batch_03", trace_norm_id, is_hallucination=False)
+
+    # Chay poll_once loc theo prefix cua test
+    processed_count = ew.poll_once(batch_filter=TEST_TRACE_PREFIX, seed=42)
+    assert processed_count == 3
+
+    # Kiem tra ca 3 spans deu da completed
+    completed_spans = db.spans.count_documents({
+        "_id": {"$regex": f"^{TEST_SPAN_PREFIX}"},
+        "evaluations.status": "completed",
+    })
+    assert completed_spans == 3
+
+    # Trace hallucination phai co flag True
+    trace_hal = db.traces.find_one({"_id": trace_hal_id})
+    assert trace_hal["has_hallucination"] is True
+
+    # Trace normal phai giu flag False
+    trace_norm = db.traces.find_one({"_id": trace_norm_id})
+    assert trace_norm["has_hallucination"] is False

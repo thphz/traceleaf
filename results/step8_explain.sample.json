@@ -1,0 +1,17 @@
+{
+  "step": 8,
+  "query_1": {
+    "docs_before": 201,
+    "docs_after": 200,
+    "stage_before": "SORT",
+    "stage_after": "FETCH",
+    "reduction": 1
+  },
+  "query_2": {
+    "docs_before": 805,
+    "docs_after": 5,
+    "stage_before": "SORT",
+    "stage_after": "FETCH",
+    "reduction": 800
+  }
+}

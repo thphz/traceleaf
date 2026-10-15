@@ -20,8 +20,10 @@ Bản chất là **dự án demo nghiên cứu**: tính tái lập (deterministi
 | `AGENTS.md` (file này) | Luôn đọc đầu tiên — quy tắc làm việc |
 | `README.md` | Cấu trúc repo, cài đặt, kịch bản demo, roadmap, trạng thái |
 | `docs/ke-hoach-trien-khai-code.md` | **Spec kỹ thuật khi viết code** — 6 phase, đặc tả từng module (§5), hợp đồng dữ liệu (§6), test plan (§7) |
+| `docs/Huong-dan-chay.md` | Hướng dẫn chạy: cài đặt, demo, dashboard, dùng thật, sự cố thường gặp |
 | `docs/Kế hoạch chi tiết - LLM Observability với MongoDB.md` | Tiến độ 4 tuần, phân công, DoD (§8), đặc tả rút gọn (§4) |
 | `docs/LLM Observability Với MongoDB.md` | Nguồn lý thuyết cho báo cáo — **không phải spec code** |
+| `docs/Quan_B1.1_B1.2_LLM_Observability_MongoDB.md` | Nghiên cứu nền B1.1–B1.2 (Quân): OTel GenAI vs OpenInference, Document vs Time Series, data dictionary — nguồn nghiên cứu, không phải spec code |
 
 Quy tắc xử lý mâu thuẫn: spec code = Kế hoạch triển khai; spec tiến độ = Kế hoạch chi tiết. Nếu hai file này mâu thuẫn nhau → **dừng, báo user**, đừng tự chọn một phía.
 
@@ -42,11 +44,21 @@ mongosh "$MONGO_URI" mongo/00_reset.js     # reset DB (thứ tự: 00 → 01 →
 
 ## 4. Trạng thái repo (agent xong phase nào cập nhật mục này)
 
-*Lần cuối cập nhật: 07/10/2026*
+*Lần cuối cập nhật: 15/10/2026 (P6 nghiệm thu toan bo chuoi demo + audit docs dong bo)*
 
 - ✅ **P0 hoàn thành** — `src/config.py`, `.env`, `.env.example`, khung thư mục.
-- ⬜ P1–P6 chưa code. `mongo/`, `pipelines/`, `tests/`, `results/` đang **rỗng là đúng kế hoạch** — đừng xóa vì tưởng rác.
-- Docs đã audit 07/10/2026; tồn đọng duy nhất còn lại: đề cương docx/pdf mục 7.1 ghi "sáu tuần, 13/10–23/11/2026" — user sửa tay trước khi nộp (xem ghi chú cuối §10 Kế hoạch chi tiết).
+- ✅ **P1 hoàn thành (12/10)** — `mongo/00_reset.js`, `01_collections.js` (4 collections + validator strict), `03_seed.js` (giá 2 kỳ + budget 5 USD + trace banking tĩnh); nghiệm thu: pricing = 2, negative test validator 6/6, chạy lại 2 lần không nhân đôi.
+- ✅ **P2 hoàn thành (12/10)** — `src/simulator.py`; nghiệm thu trên MongoDB thật (validator strict P1): `--traces 200` → 200 traces / 803 spans, ca `agent_loop` đúng 60 span (50 OK + 10 CIRCUIT_OPEN), 0 span `cache_read > input`, chạy lại không nhân đôi và cùng hash (deterministic).
+- ✅ **P2b hoàn thành (12/10)** — `src/opencode_collector.py` (OpenCode v2.0.26, API `/api/*`, message phẳng + cursor) + test mocked 6/6 (5 case mapping + cursor pagination) + seed giá `glm-5.3-flash` (pricing = 3); nghiệm thu live: 1 session thật → 155 spans (66 LLM + 89 TOOL), tag `opencode`, chạy lại không nhân đôi.
+- ✅ **P4a hoàn thành (13/10)** — `src/budget_alert.py` (3 tầng cảnh báo + circuit breaker + burn rate) + `tests/test_budget_alert.py`; nghiệm thu trên MongoDB thật: pass 7/7 test (B1–B7), chạy lại 2 lần liên tiếp không lỗi, dọn dẹp sạch workspace `ws_test_p4a` (0 leftovers), `ws_banking` nguyên vẹn; hook cost_engine đã nối ở P3 (15/10).
+- ✅ **P3 hoàn thành (15/10)** — `src/cost_engine.py` (lookup pricing theo cửa sổ thời gian + công thức 4.1–4.4 + `apply_span`/`recompute_trace`/CLI) + `tests/test_cost_engine.py`; nghiệm thu trên MongoDB thật: pass 11/11 (C1 = 0.00753, C3 Q2 > Q3, idempotent, hook `charge()`), dọn sạch workspace `ws_test_p3` (0 leftovers), `ws_banking` nguyên vẹn.
+- ✅ **P4b hoàn thành (15/10)** — `src/eval_worker.py` (Change Streams + fallback polling 500ms + NLI mock deterministic + judge mẫu 10%) + `tests/test_eval_worker.py`; nghiệm thu trên MongoDB thật: pass 9/9 (5 unit + 4 integration), live span `pending → completed`, `flag: true` → trace cha `has_hallucination: true`, dọn sạch workspace `ws_test_p4b` (0 leftovers), `ws_banking` nguyên vẹn.
+- ✅ **P5 hoàn thành (15/10)** — `mongo/02_indexes.js` (5 chỉ mục: traces compound, spans trace_id, 2 partial, TTL 14 ngày), `pipelines/model_report.js` (aggregation $percentile approximate t-digest P50/P95/P99 duration + TTFT theo model), `pipelines/trace_tree.js` (tái lập cây trace + ước lượng depth); nghiệm thu: explain before/after chứng minh `totalDocsExamined` giảm rõ rệt (traces 2 → 1; spans 157 → 0, stage SORT → FETCH), kết quả mẫu lưu `results/explain_before.sample.json`, `explain_after.sample.json`, `model_report.sample.json`.
+- ✅ **P6 hoàn thành (15/10)** — `run_demo.py` (orchestrator 10 buoc end-to-end, ho tro `--step N`, in bang checklist tong ket buoc 9, luu results/*.sample.json); nghiem thu tren MongoDB that: chay tron 10 buoc khong loi, tat ca 10 tieu chi buoc 9 PASS lien tiep 3 lan chay (deterministic voi seed 42), invariant Σ span cost = trace total (< 1e-6), circuit breaker dung 10 spans CIRCUIT_OPEN, 0 workspace test rac.
+- ✅ **P7 Dashboard & NoSQL Engine (15/10)** — `src/dashboard.py` (Flask + SSE realtime 7 trang: Overview/Traces/Ảo giác/Ngân sách/Bảng giá/Tối ưu NoSQL/Trực tiếp) + `templates/dashboard.html` + `static/dashboard.{css,js}` + `tests/test_dashboard.py`; nghiệm thu: server + API 200, SSE kết nối, full suite pass 55/55 tests (17 dashboard, 10 eval worker, 8 budget alert, 11 cost engine, 9 collector). Tích hợp module NoSQL: Explain Plan benchmark (COLLSCAN vs IXSCAN giảm 38x docs), phân tích bộ nhớ Partial Index, sandbox kiểm thử $jsonSchema bắt lỗi 121, giám sát Oplog Change Streams và toán tử đồ thị `$graphLookup` cho cây trace.
+- ✅ **Tích hợp TypeSafe Jev-1.14 (15/10)** — Model System One qua OpenRouter `/api/alpha/decisions`: thẩm định faithfulness thời gian thực (`noul`/`score`) trong `eval_worker.py` (chi phí $0.042/1M input, $0 output; tự động fallback mock tất định cho CI/demo) và ngắt mạch sớm khi phát hiện chuỗi lặp (`choice`) trong `budget_alert.py`.
+- ✅ **Seed giá OpenRouter (15/10)** — 4 dòng `model_pricing` provider `openrouter` (deepseek-v4.1-flash, muse-spark-1.3, gemini-3.8-flash, glm-5.3-flash) từ `GET /api/v1/models`, hiệu lực từ 15/10 (lookup lấy bản mới nhất khi trùng pattern); pricing seed = 7, checklist P6 cập nhật `== 7`.
+- Docs đã audit 15/10/2026; tồn đọng duy nhất còn lại: đề cương docx/pdf mục 7.1 ghi "sáu tuần, 13/10–23/11/2026" — user sửa tay trước khi nộp (xem ghi chú cuối §10 Kế hoạch chi tiết).
 
 ## 5. Nguyên tắc bất di bất dịch (vi phạm một điều là phá demo)
 
@@ -71,7 +83,7 @@ mongosh "$MONGO_URI" mongo/00_reset.js     # reset DB (thứ tự: 00 → 01 →
 ## 7. Quy ước code & git
 
 - Docs/báo cáo viết tiếng Việt; định danh code tiếng Anh; comment tiếng Việt ngắn gọn, chỉ ghi constraint mà code không tự hiện ra.
-- Nhánh `feat/<phase>-<module>` (VD `feat/p3-cost-engine`) → PR về `main`; `main` luôn chạy được.
+- Nhánh `feat/<phase>-<module>` (VD `feat/p3-cost-engine`) → PR vào `dev` → `dev` merge vào `main` tại mỗi tag tuần (`w1`…`w4`); `main` luôn chạy được.
 - Commit conventional, mô tả không dấu: `feat(cost): pricing lookup theo cua so thoi gian`.
 - Tag `w1`…`w4` vào cuối mỗi tuần (thứ Tư) làm mốc demo cho GVHD.
 - Commit `results/` mẫu của lần chạy tốt; không commit `.env`, `.venv/`, `__pycache__/`.
@@ -82,7 +94,7 @@ mongosh "$MONGO_URI" mongo/00_reset.js     # reset DB (thứ tự: 00 → 01 →
 | Phase | Lệnh | Kỳ vọng |
 |---|---|---|
 | P0 | `python -c "from src.config import MONGO_URI; print(MONGO_URI)"` | in URI |
-| P1 | seed xong: `db.model_pricing.countDocuments()` | = 2 |
+| P1 | seed xong: `db.model_pricing.countDocuments()` | = 7 (2 kỳ gpt-4o + 1 glm z.ai + 4 openrouter 15/10; lúc nghiệm thu P1 = 2, sau P2b = 3) |
 | P2 | `python -m src.simulator --traces 200` | spans ≈ 600–900; ca `agent_loop` đúng 60 span |
 | P2b | collector ingest 1 session thật | span khớp message assistant + tool part; có tag `opencode` |
 | P3 | `pytest tests/test_cost_engine.py -q` | pass đủ 4 case (C1 = 0.00753) |
@@ -152,6 +164,6 @@ mongosh "$MONGO_URI" mongo/00_reset.js     # reset DB (thứ tự: 00 → 01 →
 
 **Python:**
 
-- Chỉ stdlib + `pymongo` + `python-dotenv` (+`pytest` cho test). Không thêm numpy/pandas — quy mô demo không cần.
+- Chỉ stdlib + `pymongo` + `python-dotenv` (+`pytest` cho test). Không thêm numpy/pandas — quy mô demo không cần. Ngoại lệ duy nhất: **Flask** cho dashboard P7 (ngoài đề cương, đã nghiệm thu §4).
 - NLI mock phải **deterministic theo seed** (cấm `random` thuần), mô phỏng độ trễ 50–150ms; judge sample rate đọc từ `config.py`.
 - Số tiền: `round(x, 5)`; so sánh tổng dùng dung sai `1e-6`, không so `==` với float.

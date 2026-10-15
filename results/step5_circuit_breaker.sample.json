@@ -1,0 +1,9 @@
+{
+  "step": 5,
+  "trace_id": "tr_sim_0179",
+  "trace_status": "circuit_open",
+  "total_spans": 60,
+  "ok_spans_count": 50,
+  "circuit_open_spans_count": 10,
+  "blocked_at_span_index": 51
+}

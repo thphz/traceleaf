@@ -1,0 +1,7 @@
+{
+  "step": 2,
+  "generated_traces": 200,
+  "total_traces": 201,
+  "total_spans": 805,
+  "agent_loop_spans": 60
+}

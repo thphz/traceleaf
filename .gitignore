@@ -3,7 +3,15 @@ __pycache__/
 .env
 results/*.json
 !results/*.sample.json
+results/*.log
+hs_err_pid*.log
 *.pyc
 .pytest_cache/
 .zcode/
 .zcodeignore
+docs/worker-report/
+
+# cau hinh agent ca nhan (agentmemory MCP)
+.env.agentmemory
+.mcp.json
+.agents/

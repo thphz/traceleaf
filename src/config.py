@@ -13,3 +13,4 @@ ALERT_THRESHOLDS = tuple(float(x) for x in os.getenv("ALERT_THRESHOLDS", "0.5,0.
 CIRCUIT_BREAKER_MAX_SPANS = int(os.getenv("CIRCUIT_BREAKER_MAX_SPANS", "50"))
 JUDGE_SAMPLE_RATE = float(os.getenv("JUDGE_SAMPLE_RATE", "0.10"))
 NLI_MODEL_NAME = os.getenv("NLI_MODEL_NAME", "mock-nli-v1")
+OPENROUTER_API_KEY = os.getenv("OPENROUTER_API_KEY", "")

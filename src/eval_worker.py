@@ -1,0 +1,371 @@
+"""TraceLeaf Eval Worker (P4b).
+
+Module danh gia ao giac bat dong bo dua tren MongoDB Change Streams
+va fallback polling.
+
+Dac ta theo docs/ke-hoach-trien-khai-code.md §5.6.3 va §4.4:
+- NLI path: 100% luu luong, mo phong do tre 50-150ms, mock deterministic theo seed.
+- Judge path: lay mau JUDGE_SAMPLE_RATE (tu config) hoac span loi.
+- Cap nhat span: evaluations.hallucination {flag, score, model, evaluator_type, evaluated_at},
+  evaluations.judge_rationale, evaluations.status = "completed".
+- Neu flag == True: cap nhat has_hallucination = True tren trace cha.
+- Change Streams: watch operationType insert tren db.spans.
+- Fallback polling: find pending + claim processing co dieu kien (500ms).
+- Startup: quet va reset cac span processing cu > 60s ve pending.
+"""
+
+from __future__ import annotations
+
+import argparse
+from datetime import datetime, timedelta, timezone
+import hashlib
+import json
+import os
+import random
+import time
+from typing import Any
+import urllib.request
+import urllib.error
+
+import pymongo
+from pymongo import MongoClient, ReturnDocument
+import pymongo.database
+import pymongo.errors
+
+from src import config
+
+# Module-level singleton MongoClient & Database theo AGENTS §10.2
+CLIENT: MongoClient = MongoClient(config.MONGO_URI)
+DB: pymongo.database.Database = CLIENT[config.DB_NAME]
+
+
+def _is_expected_hallucination(span: dict[str, Any]) -> bool:
+    """Kiem tra co expected_hallucination tu io.metadata hoac tags."""
+    io_meta = span.get("io", {}).get("metadata", {})
+    if isinstance(io_meta, dict) and "expected_hallucination" in io_meta:
+        return bool(io_meta["expected_hallucination"])
+
+    meta = span.get("metadata", {})
+    if isinstance(meta, dict) and "expected_hallucination" in meta:
+        return bool(meta["expected_hallucination"])
+
+    eval_meta = span.get("evaluations", {})
+    if isinstance(eval_meta, dict) and "expected_hallucination" in eval_meta:
+        return bool(eval_meta["expected_hallucination"])
+
+    # Fallback cho scenario hallucination neu metadata bi thieu
+    if "hallucination" in span.get("tags", []) and span.get("span_kind") == "LLM":
+        return True
+
+    return False
+
+
+def _simulate_latency(span: dict[str, Any], *, seed: int = config.RANDOM_SEED) -> float:
+    """Mo phong do tre NLI 50-150ms, tat dinh theo seed va span_id."""
+    span_id = str(span.get("_id", ""))
+    h = int(hashlib.sha256(f"latency:{seed}:{span_id}".encode("utf-8")).hexdigest()[:8], 16)
+    rng = random.Random(h)
+    delay_s = rng.uniform(0.050, 0.150)
+    time.sleep(delay_s)
+    return delay_s
+
+
+def evaluate_with_jev(span: dict[str, Any]) -> dict[str, Any] | None:
+    """Đánh giá hallucination thực tế bằng TypeSafe Jev-1.14 qua OpenRouter API.
+
+    Dùng primitive quyết định định kiểu (score/noul) để xác định tính trung thực
+    của kết quả so với input context. Khi không có API key hoặc kết nối lỗi,
+    trả về None để tự động fallback về nli_score tất định.
+    """
+    api_key = os.getenv("OPENROUTER_API_KEY")
+    if not api_key:
+        return None
+
+    io_data = span.get("io") or {}
+    inp = io_data.get("input")
+    out = io_data.get("output")
+    if not inp or not out:
+        return None
+
+    inp_str = json.dumps(inp, ensure_ascii=False) if isinstance(inp, (dict, list)) else str(inp)
+    out_str = json.dumps(out, ensure_ascii=False) if isinstance(out, (dict, list)) else str(out)
+
+    state_text = (
+        f"Context / User Input:\n{inp_str[:2500]}\n\n"
+        f"Model Response:\n{out_str[:2500]}"
+    )
+
+    req_body = {
+        "model": "typesafe/jev-1.14",
+        "state": state_text,
+        "questions": {
+            "is_hallucination": {
+                "type": "noul",
+                "instructions": "Determine if the response contradicts or invents facts not supported by the context.",
+            }
+        },
+    }
+
+    req = urllib.request.Request(
+        "https://openrouter.ai/api/alpha/decisions",
+        data=json.dumps(req_body).encode("utf-8"),
+        headers={
+            "Authorization": f"Bearer {api_key}",
+            "Content-Type": "application/json",
+            "HTTP-Referer": "https://github.com/traceleaf",
+            "X-Title": "TraceLeaf Observability",
+        },
+    )
+
+    try:
+        with urllib.request.urlopen(req, timeout=3.5) as resp:
+            data = json.loads(resp.read().decode("utf-8"))
+            noul_val = data.get("answers", {}).get("is_hallucination", {}).get("noul", 0.0)
+            score = float(noul_val)
+            score = max(0.0, min(1.0, score))
+            return {
+                "flag": score >= 0.5,
+                "score": round(score, 2),
+                "model": "typesafe/jev-1.14",
+                "evaluator_type": "typesafe_system_one",
+                "evaluated_at": datetime.now(timezone.utc),
+            }
+    except Exception:
+        return None
+
+
+def nli_score(span: dict[str, Any], *, seed: int = config.RANDOM_SEED) -> float:
+    """Chấm điểm faithfulness NLI mô phỏng, tất định theo seed và span_id.
+
+    - Ca ảo giác (expected_hallucination = True): score >= 0.5 (khoảng [0.70, 0.95]).
+    - Ca bình thường (expected_hallucination = False): score < 0.5 (khoảng [0.02, 0.20]).
+    """
+    span_id = str(span.get("_id", ""))
+    h = int(hashlib.sha256(f"nli:{seed}:{span_id}".encode("utf-8")).hexdigest()[:8], 16)
+    rng = random.Random(h)
+
+    if _is_expected_hallucination(span):
+        score = rng.uniform(0.70, 0.95)
+    else:
+        score = rng.uniform(0.02, 0.20)
+
+    return round(score, 2)
+
+
+def should_sample(span: dict[str, Any], *, seed: int = config.RANDOM_SEED) -> bool:
+    """Kiểm tra span có được chọn cho LLM-as-a-Judge đánh giá hay không.
+
+    - 100% chọn nếu span bị lỗi (status.code == 'ERROR').
+    - Lấy mẫu theo tỷ lệ config.JUDGE_SAMPLE_RATE (mặc định 10%), tất định theo seed.
+    """
+    status_code = span.get("status", {}).get("code")
+    if status_code == "ERROR":
+        return True
+
+    span_id = str(span.get("_id", ""))
+    h = int(hashlib.sha256(f"judge:{seed}:{span_id}".encode("utf-8")).hexdigest()[:8], 16)
+    rng = random.Random(h)
+    return rng.random() < config.JUDGE_SAMPLE_RATE
+
+
+def judge(span: dict[str, Any], *, seed: int = config.RANDOM_SEED) -> str:
+    """Mock LLM-as-a-Judge đánh giá Chain-of-Thought (CoT)."""
+    status_code = span.get("status", {}).get("code")
+    if status_code == "ERROR":
+        return "CoT Evaluation: Span failed with status ERROR. Tool or provider failure detected."
+
+    if _is_expected_hallucination(span):
+        return (
+            "CoT Evaluation: Output contradicts reference context and portfolio data. "
+            "Severe factual inconsistency detected; hallucination confirmed."
+        )
+
+    return (
+        "CoT Evaluation: Output is fully aligned with contextual facts and tool responses. "
+        "No hallucination detected."
+    )
+
+
+def process_span(span: dict[str, Any], *, seed: int = config.RANDOM_SEED) -> dict[str, Any]:
+    """Xử lý và chấm điểm một span theo đặc tả §5.6.3 (Ưu tiên Jev-1.14 cho real/live telemetry)."""
+    # Dữ liệu mô phỏng hoặc test (có expected_hallucination hoặc tag simulated/test)
+    # luôn tuân thủ nguyên tắc tất định (AGENTS.md §5 & §6)
+    is_sim_or_test = (
+        _is_expected_hallucination(span)
+        or "simulated" in span.get("tags", [])
+        or "test" in span.get("tags", [])
+        or str(span.get("trace_id", "")).startswith("tr_sim_")
+        or str(span.get("trace_id", "")).startswith("tr_test_")
+    )
+    jev_result = None
+    if not is_sim_or_test:
+        jev_result = evaluate_with_jev(span)
+
+    if jev_result is not None:
+        eval_result = jev_result
+        flag = eval_result["flag"]
+        rationale = "Evaluated via TypeSafe Jev-1.14 (System One calibrated decision)"
+    else:
+        _simulate_latency(span, seed=seed)
+        score = nli_score(span, seed=seed)
+        flag = score >= 0.5
+        rationale = judge(span, seed=seed) if should_sample(span, seed=seed) else None
+
+        eval_result = {
+            "flag": flag,
+            "score": round(score, 2),
+            "model": config.NLI_MODEL_NAME,
+            "evaluator_type": "nli_classifier",
+            "evaluated_at": datetime.now(timezone.utc),
+        }
+
+    update_fields: dict[str, Any] = {
+        "evaluations.hallucination": eval_result,
+        "evaluations.judge_rationale": rationale,
+        "evaluations.status": "completed",
+    }
+
+    span_id = span.get("_id")
+    if span_id is not None:
+        DB.spans.update_one({"_id": span_id}, {"$set": update_fields})
+
+    trace_id = span.get("trace_id")
+    if flag and trace_id is not None:
+        DB.traces.update_one({"_id": trace_id}, {"$set": {"has_hallucination": True}})
+
+    return update_fields
+
+
+def startup_cleanup(db: pymongo.database.Database, timeout_s: int = 60) -> int:
+    """Quét và reset các span bị kẹt ở trạng thái processing quá timeout_s (mặc định 60s)."""
+    cutoff = datetime.now(timezone.utc) - timedelta(seconds=timeout_s)
+    query = {
+        "evaluations.status": "processing",
+        "$or": [
+            {"evaluations.claimed_at": {"$lt": cutoff}},
+            {"evaluations.claimed_at": {"$exists": False}},
+            {"evaluations.claimed_at": None},
+        ],
+    }
+    res = db.spans.update_many(query, {"$set": {"evaluations.status": "pending"}})
+    if res.modified_count > 0:
+        print(f"[eval_worker] Reset {res.modified_count} spans ket 'processing' ve 'pending'")
+    return int(res.modified_count)
+
+
+def poll_once(batch_filter: str | None = None, *, seed: int = config.RANDOM_SEED) -> int:
+    """Quét và xử lý tất cả các span đang pending trong database một lượt."""
+    query: dict[str, Any] = {"evaluations.status": "pending"}
+    if batch_filter:
+        query["$or"] = [
+            {"trace_id": {"$regex": f"^{batch_filter}"}},
+            {"tags": batch_filter},
+        ]
+
+    processed = 0
+    while True:
+        span = DB.spans.find_one_and_update(
+            query,
+            {
+                "$set": {
+                    "evaluations.status": "processing",
+                    "evaluations.claimed_at": datetime.now(timezone.utc),
+                }
+            },
+            return_document=ReturnDocument.AFTER,
+        )
+        if span is None:
+            break
+        process_span(span, seed=seed)
+        processed += 1
+
+    return processed
+
+
+def poll_loop(
+    batch_filter: str | None = None,
+    interval_s: float = 0.5,
+    *,
+    seed: int = config.RANDOM_SEED,
+) -> None:
+    """Vòng lặp fallback polling định kỳ interval_s (mặc định 500ms)."""
+    print(f"[eval_worker] Fallback polling moi {interval_s}s (Ctrl+C de dung)...")
+    try:
+        while True:
+            count = poll_once(batch_filter, seed=seed)
+            if count == 0:
+                time.sleep(interval_s)
+    except KeyboardInterrupt:
+        print("\n[eval_worker] Dung polling boi nguoi dung.")
+
+
+def run(
+    batch: str | None = None,
+    *,
+    poll: bool = False,
+    once: bool = False,
+    seed: int = config.RANDOM_SEED,
+) -> int:
+    """Chạy eval_worker: Change Streams (mặc định) hoặc fallback polling."""
+    startup_cleanup(DB)
+
+    if once:
+        count = poll_once(batch, seed=seed)
+        print(f"[eval_worker] Hoan tat xu ly {count} spans pending (--once).")
+        return count
+
+    if poll:
+        poll_loop(batch, seed=seed)
+        return 0
+
+    try:
+        pipeline = [{"$match": {"operationType": "insert"}}]
+        print("[eval_worker] Bat dau watch MongoDB Change Streams tren spans...")
+        with DB.spans.watch(pipeline) as stream:
+            for change in stream:
+                doc = change.get("fullDocument")
+                if doc and doc.get("evaluations", {}).get("status") == "pending":
+                    if batch and batch not in doc.get("tags", []) and not str(doc.get("trace_id", "")).startswith(batch):
+                        continue
+                    process_span(doc, seed=seed)
+    except (pymongo.errors.OperationFailure, pymongo.errors.PyMongoError) as exc:
+        print(f"[eval_worker] Change Streams khong kha dung ({exc}). Chuyen sang fallback polling.")
+        poll_loop(batch, seed=seed)
+    except KeyboardInterrupt:
+        print("\n[eval_worker] Dung worker boi nguoi dung.")
+
+    return 0
+
+
+def main() -> None:
+    """CLI entrypoint cho eval_worker."""
+    parser = argparse.ArgumentParser(description="TraceLeaf Eval Worker (P4b)")
+    parser.add_argument(
+        "--batch",
+        type=str,
+        default=None,
+        help="Bo loc batch theo tag hoac trace_id prefix (tuy chon)",
+    )
+    parser.add_argument(
+        "--poll",
+        action="store_true",
+        help="Bat buoc dung fallback polling thay vi Change Streams",
+    )
+    parser.add_argument(
+        "--once",
+        action="store_true",
+        help="Chi xu ly cac span dang pending roi thoat, khong lap",
+    )
+    parser.add_argument(
+        "--seed",
+        type=int,
+        default=config.RANDOM_SEED,
+        help=f"Random seed (mac dinh: {config.RANDOM_SEED})",
+    )
+    args = parser.parse_args()
+
+    run(batch=args.batch, poll=args.poll, once=args.once, seed=args.seed)
+
+
+if __name__ == "__main__":
+    main()

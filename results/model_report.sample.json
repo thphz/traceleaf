@@ -1,0 +1,16 @@
+[
+  {
+    "total_calls": 410,
+    "total_input_tokens": 735101,
+    "total_output_tokens": 146886,
+    "cached_tokens_saved": 249358,
+    "model": "gpt-4o-2024-08-06",
+    "total_cost_usd": 3.1224,
+    "latency_p50_ms": 1451.0,
+    "latency_p95_ms": 2291.0,
+    "latency_p99_ms": 2561.0,
+    "ttft_p50_ms": 294.0,
+    "ttft_p95_ms": 390.0,
+    "ttft_p99_ms": 396.0
+  }
+]

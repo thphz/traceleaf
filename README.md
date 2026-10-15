@@ -31,6 +31,7 @@
 - [Yêu cầu hệ thống](#️-yêu-cầu-hệ-thống)
 - [Cài đặt nhanh](#-cài-đặt-nhanh)
 - [Chạy demo end-to-end](#-chạy-demo-end-to-end)
+- [Dashboard realtime & dùng thật](#️-dashboard-realtime--dùng-thật)
 - [Kiểm thử & bất biến](#-kiểm-thử--bất-biến)
 - [Hiệu năng & mở rộng](#-hiệu-năng--mở-rộng)
 - [Nguồn telemetry thật từ OpenCode](#-nguồn-telemetry-thật-từ-opencode)
@@ -62,11 +63,11 @@ APM truyền thống chỉ biết **HTTP 200 + độ trễ**, nhưng với LLM:
 - 🔭 **Distributed tracing chuẩn kép** — OTel GenAI (`gen_ai.*`) + OpenInference (`LLM / AGENT / TOOL / RETRIEVER / CHAIN / EMBEDDING`)
 - 💰 **Cost engine cache-aware** — công thức 4.1–4.4, case kiểm chứng `0.00753 USD`, giá động theo thời gian
 - 🚦 **Budget 3 tầng** — `50% WARN → 80% WARN → 100% HARD`, chống bắn lặp bằng `triggered[]`, atomic `$inc`
-- 🛑 **Circuit breaker** — ngắt agent loop (≥ 50 spans) + burn-rate theo phút
-- 🧠 **Hallucination worker bất đồng bộ** — Change Streams → NLI 100% (50–150ms) + LLM-as-a-Judge sampling 10%
+- 🛑 **Circuit breaker & Early Breaker** — ngắt agent loop (≥ 50 spans) + burn-rate theo phút + ngắt sớm bằng System One Model (Jev-1.14 `choice`)
+- 🧠 **Hallucination worker bất đồng bộ** — Change Streams → NLI / TypeSafe Jev-1.14 (`noul`/`score`) + LLM-as-a-Judge sampling 10%
 - 🤖 **Collector OpenCode** — ingest session agent thật → đối chiếu cost tự tính vs OpenCode báo
-- 📊 **Aggregation $percentile** — P50/P95/P99 latency + TTFT theo model (t-digest)
-- 🗄️ **Schema có validator** — `$jsonSchema` + compound/partial/TTL index + `explain()` before/after
+- 📊 **Aggregation $percentile & $graphLookup** — P50/P95/P99 latency + TTFT theo model (t-digest) + duyệt đồ thị đệ quy cây trace
+- 🗄️ **Kỹ nghệ NoSQL & Schema Validator** — `$jsonSchema` strict (bắt mã lỗi 121) + 5 chỉ mục compound/partial/TTL + Explain Plan trực quan đối chứng COLLSCAN vs IXSCAN
 
 
 ---
@@ -154,30 +155,41 @@ traceleaf/
 ├── AGENTS.md                    # quy tắc làm việc cho AI agent
 ├── LICENSE                      # MIT
 ├── assets/                      # logo TraceLeaf
-├── run_demo.py                  # orchestrator end-to-end (P6)
+├── run_demo.py                  # orchestrator end-to-end (P6, ĐÃ CÓ)
 ├── mongo/
 │   ├── 00_reset.js              # drop database (P1)
 │   ├── 01_collections.js        # createCollection + $jsonSchema (P1)
-│   ├── 03_seed.js               # model_pricing 2 kỳ + budget 5 USD + trace tĩnh (P1)
-│   └── 02_indexes.js            # compound + partial + TTL (P5)
+│   ├── 03_seed.js               # model_pricing 2 kỳ + giá glm-5.3-flash (P2b) + 4 giá openrouter (15/10) + budget 5 USD + trace tĩnh
+│   └── 02_indexes.js            # compound + partial + TTL (P5, ĐÃ CÓ)
 ├── src/
+│   ├── __init__.py              # package marker (P2)
 │   ├── config.py                # đọc .env, hằng số ngưỡng (ĐÃ CÓ)
-│   ├── simulator.py             # sinh trace/span + 3 ca đặc biệt (P2)
+│   ├── simulator.py             # sinh trace/span + 4 ca đặc biệt (P2)
 │   ├── opencode_collector.py    # thu session thật từ OpenCode server (P2b)
 │   ├── cost_engine.py           # công thức 4.1-4.4 (P3)
 │   ├── budget_alert.py          # 3 tầng cảnh báo + circuit breaker (P4a)
 │   └── eval_worker.py           # worker NLI/judge bất đồng bộ (P4b)
+│   ├── dashboard.py             # dashboard Flask + SSE realtime (P7, ĐÃ CÓ)
 ├── pipelines/
-│   ├── model_report.js          # $percentile theo model (P5)
-│   └── trace_tree.js            # tái lập cây trace (P5)
+│   ├── model_report.js          # $percentile theo model (P5, ĐÃ CÓ)
+│   └── trace_tree.js            # tái lập cây trace (P5, ĐÃ CÓ)
+├── templates/
+│   └── dashboard.html           # UI dashboard 7 trang (P7, ĐÃ CÓ)
+├── static/
+│   ├── dashboard.css            # style ops-console Light-first + dark mode (P7)
+│   └── dashboard.js             # fetch JSON + SSE realtime + router hash (P7)
 ├── tests/
+│   ├── test_opencode_collector.py # 6 case mapping + idempotency + cursor (P2b, ĐÃ CÓ)
+│   ├── fixtures/                # snapshot API v2 thật (session + messages)
 │   ├── test_cost_engine.py      # 4 case (P3)
-│   └── test_budget_alert.py     # ngưỡng 50/80/100 không lặp (P4a)
+│   ├── test_eval_worker.py      # NLI deterministic + live Jev-1.14 (P4b, ĐÃ CÓ)
+│   ├── test_dashboard.py        # API + SSE + NoSQL engine stats/explain (P7, ĐÃ CÓ)
+│   └── test_budget_alert.py     # ngưỡng 50/80/100 + breaker + semantic loop Jev (P4a, ĐÃ CÓ)
 ├── results/                     # kết quả chạy phục vụ báo cáo (P5-P6)
 └── docs/                        # nghiên cứu, kế hoạch, đề cương
 ```
 
-> Trạng thái hiện tại (W1): đã có `config.py` + `.env` + docs kế hoạch. Các module triển khai theo roadmap bên dưới.
+> Trạng thái hiện tại (W2–W4): Hoàn thành toàn bộ code P0–P7 (15/10/2026). P1 xong; P2b xong (`opencode_collector.py`, OpenCode v2.0.26, `model_pricing.countDocuments() = 7`, live 155 spans tag `opencode`). P2 xong (`--traces 200` trên MongoDB thật: 803 spans, ca `agent_loop` đúng 60 span, deterministic). P4a xong (`src/budget_alert.py` + 8 tests B1–B8 pass trên MongoDB thật, 3 mốc cảnh báo không lặp, circuit breaker ngắt theo span count/burn rate và ngắt sớm semantic loop qua TypeSafe Jev-1.14, xong 13/10-15/10). P3 xong 15/10 (`src/cost_engine.py` + `tests/test_cost_engine.py`: pass 11/11 trên MongoDB thật, C1 = 0.00753; hook `charge()` đã nối P4a; `ws_test_p3` sạch, `ws_banking` nguyên vẹn). P4b xong 15/10 (`src/eval_worker.py` + `tests/test_eval_worker.py`: pass 10/10 trên MongoDB thật, span `pending→completed`, trace cha `has_hallucination:true`, tích hợp TypeSafe Jev-1.14). P5 xong 15/10 (`mongo/02_indexes.js`, `pipelines/model_report.js`, `pipelines/trace_tree.js`, explain before/after chứng minh `totalDocsExamined` giảm rõ rệt, kết quả lưu `results/*.sample.json`). P6 xong 15/10 (`run_demo.py` chạy trọn 10 bước, checklist bước 9 PASS liên tiếp 3 lần). P7 xong 15/10 (dashboard Flask + SSE realtime 7 trang: Overview/Traces/Ảo giác/Ngân sách/Bảng giá/Tối ưu NoSQL/Trực tiếp, API đọc + ghi hạn chế có xác nhận, 17 tests pass). Toàn bộ 55 unit/integration tests pass.
 
 
 **Vì sao tách `traces` / `spans`?** Một phiên agent dài có hàng trăm span — nhét chung sẽ chạm giới hạn **16MB BSON**.
@@ -190,8 +202,8 @@ traceleaf/
 |---|---|---|
 | MongoDB Community Server | **>= 7.0** (cần `$percentile`) | Khuyến nghị 8.x, chạy service local |
 | mongosh | bản mới | chạy script init/seed |
-| Python | **3.12** | `pip install pymongo python-dotenv pytest` |
-| OpenCode (tùy chọn, P2b) | bản mới | agent coding OSS = nguồn telemetry thật |
+| Python | **3.12** | `pip install pymongo python-dotenv pytest flask flask` |
+| OpenCode (tùy chọn, P2b) | v2.0.26 (pin) | agent coding OSS = nguồn telemetry thật |
 
 > BẮT BUỘC: **single-node replica set** — Change Streams (eval worker) KHÔNG chạy trên standalone.
 
@@ -220,7 +232,7 @@ mongosh --quiet --eval "db.hello().isWritablePrimary"  # phải trả true
 ```bash
 cd /d/TraceLeaf
 python -m venv .venv && source .venv/Scripts/activate
-pip install pymongo python-dotenv pytest
+pip install pymongo python-dotenv pytest flask
 
 cp .env.example .env
 python -c "from src.config import MONGO_URI; print(MONGO_URI)"
@@ -232,7 +244,7 @@ python -c "from src.config import MONGO_URI; print(MONGO_URI)"
 mongosh "$MONGO_URI" mongo/00_reset.js
 mongosh "$MONGO_URI" mongo/01_collections.js
 mongosh "$MONGO_URI" mongo/03_seed.js
-mongosh --quiet --eval "db.model_pricing.countDocuments()"   # kỳ vọng: 2
+mongosh --quiet --eval "db.model_pricing.countDocuments()"   # kỳ vọng: 7 (2 kỳ gpt-4o + 1 glm z.ai + 4 openrouter 15/10)
 ```
 
 ---
@@ -246,7 +258,7 @@ python run_demo.py --step 3   # chạy riêng bước 3 để debug
 
 | Bước | Việc làm | Kỳ vọng |
 |---|---|---|
-| 1 | `reset` + `init` + `seed` | 4 collections + 2 dòng giá + budget 5 USD |
+| 1 | `reset` + `init` + `seed` | 4 collections + 3 dòng giá + budget 5 USD |
 | 2 | Worker + `simulator.generate(200)` | ~600-900 spans; ca loop đúng 60 span |
 | 3 | `cost_engine` duyệt span | In 5 trace đắt nhất; SUM span = trace total |
 | 4 | Budget timeline 50/80/100 | 3 alerts, mỗi mốc đúng 1 lần |
@@ -266,6 +278,33 @@ python run_demo.py --step 3   # chạy riêng bước 3 để debug
 | Ảo giác | `hallucination` | 5 span mâu thuẫn ngữ cảnh | Worker gắn cờ |
 | Biên giá | `pricing_boundary` | 2 span giống hệt trước/sau `2026-10-01` | Giá động Q2 > Q3 |
 
+
+---
+
+## 🖥️ Dashboard realtime & dùng thật (P7)
+
+```powershell
+.venv\Scripts\python -m src.dashboard --port 5000   # mở http://127.0.0.1:5000
+```
+
+7 trang:
+1. **Tổng quan** — 6 KPI cards, 4 biểu đồ Chart.js (P50/P95/P99 latency, tokens composition, workload LLM vs Tool, chi phí model), quản trị ngân sách đa workspace, thước đo Trust Score.
+2. **Traces** — Waterfall Gantt Chart (Smart Scale / Real time), Split Inspector 4 tabs (I/O, Tokens & Chi phí công thức 4.1–4.4, Ảo giác, Raw JSON).
+3. **Ảo giác** — Hàng đợi span bị gắn cờ bởi NLI / TypeSafe Jev-1.14 kèm thẩm định Người dùng (Đúng / Sai).
+4. **Ngân sách** — Giám sát 3 tầng cảnh báo 50% / 80% / 100%, trạng thái Circuit Breaker và mở lại mạch an toàn.
+5. **Bảng giá** — Định mức 7 cấu hình giá động theo thời gian kèm Máy tính mô phỏng tương tác (Interactive Cost Playground).
+6. **Tối ưu NoSQL** — Phân tích nén WiredTiger, RAM Partial Index, Explain Plan trực quan đối chứng COLLSCAN vs IXSCAN, Sandbox $jsonSchema strict (mã lỗi 121), và giám sát Oplog Change Streams.
+7. **Trực tiếp** — Tự động bắt telemetry từ phiên OpenCode đang chạy, tính phí và đối chiếu số liệu thời gian thực.
+
+Dùng thật với session live:
+
+```powershell
+opencode serve                                        # server REST 127.0.0.1:4096 (tự sinh password, xem log)
+$env:OPENCODE_SERVER_PASSWORD="<password trong log serve>"
+.venv\Scripts\python -m src.dashboard --port 5000   # trang Trực tiếp → Theo dõi đúng session ID
+```
+
+ ingestion tự tạo budget `ws_opencode`, tính cost, chấm worker và đối chiếu với số OpenCode tự báo. DB hiện tại đã xóa dữ liệu demo — chạy lại `python run_demo.py` để khôi phục khi cần.
 
 ---
 
@@ -312,22 +351,24 @@ db.spans.createIndex({ created_at: 1 },
 Điểm nhấn của đồ án: ngoài dữ liệu mô phỏng còn ingest **session agent AI thật**.
 
 ```bash
-npm install -g opencode@latest
-opencode serve                      # REST 127.0.0.1:4096 — OpenAPI tại /doc
-python -m src.opencode_collector
+npm install -g opencode@2.0.26      # pin version (API v2 doi shape message)
+opencode serve                      # REST 127.0.0.1:4096 — API prefix /api/*
+python -m src.opencode_collector --session <id>
 ```
 
 | Ánh xạ | OpenCode | → TraceLeaf |
 |---|---|---|
 | 1 session | `session.id` | 1 trace (`workspace_id: ws_opencode`) |
-| 1 message assistant | `modelID` + tokens + cost | 1 span LLM (`operation_name: chat`) |
-| 1 tool part | tên tool + input/output | 1 span TOOL (con của span LLM) |
+| 1 message assistant | `model.id` + `tokens{input,output,reasoning,cache.read,write}` + `cost` | 1 span LLM (`operation_name: chat`) |
+| 1 tool-call trong `content[]` | tên tool + `state.input/output/error` | 1 span TOOL (con của span LLM) |
 
 - **Idempotent:** span `_id = "oc_" + messageID/partID` — chạy lại không nhân đôi.
 - **Đối chiếu cost:** cost OpenCode lưu vào `io.metadata.opencode_reported_cost`; chênh lệch chỉ đến từ bảng giá.
 - **NLI chấm nội dung thật** qua change streams như thường lệ.
+- **Semantics tokens:** OpenCode v2 báo `input` **không** gồm `cache.read` (khác convention OTel) → collector ghi `input_tokens = input + cache.read`: giữ đúng tổng token tính phí khi đối chiếu cost, vẫn thỏa bất biến `cache_read ≤ input_tokens`.
+- **Biến tùy chọn khi runtime** (ngoài 8 biến `.env`): `OPENCODE_BASE_URL` (mặc định `http://127.0.0.1:4096`), `OPENCODE_SERVER_USERNAME`/`OPENCODE_SERVER_PASSWORD` (HTTP basic auth khi mở server ra ngoài máy cục bộ).
 
-> OpenCode phát triển nhanh — **mở `/doc` đối chiếu tên trường trước khi viết collector**, pin phiên bản, fallback luôn sẵn: simulator.
+> OpenCode v2 đổi shape message (phẳng, không còn `{info, parts}`) + prefix `/api/*` — collector viết theo API v2.0.26 đã đối chiếu thật. Fallback luôn sẵn: simulator.
 
 
 ---
@@ -342,14 +383,14 @@ P0 moi truong -> P1 schema+seed -> P2 simulator --> P3 cost engine --+
 | Phase | Tuần | PIC | Nghiệm thu |
 |---|---|---|---|
 | P0 Môi trường | W1 08-09/10 | Phát | `print(MONGO_URI)` in URI |
-| P1 Schema + seed | W2 15-16/10 | Phát | `model_pricing.countDocuments() = 2` |
+| P1 Schema + seed | W2 15-16/10 | Phát | `model_pricing.countDocuments() = 2` (lúc nghiệm thu P1; sau P2b = 3; sau seed OR 15/10 = 7) |
 | P2 Simulator | W2 16-18/10 | Vinh | `spans ~ 600-900`, loop đúng 60 span |
 | P2b Collector | W2 18-19/10 | Phát | span khớp message + tool part |
 | P3 Cost engine | W2 18-20/10 | Phát | `pytest` pass, case 0.00753 |
-| P4a Budget | W3 22-24/10 | Vinh | log đúng 3 mốc, không lặp |
+| P4a Budget | W3 22-24/10 | Vinh | log đúng 3 mốc, không lặp (xong 13/10) |
 | P4b Eval worker | W3 | Phát | pending → completed trong < 2s |
-| P5 Index + pipeline | W4 | Quân | bảng P50/P95/P99 + explain |
-| P6 Demo + duyệt | W4 04/11 | Phát | PASS 3 lần liên tiếp |
+| P5 Index + pipeline | W4 | Quân | bảng P50/P95/P99 + explain (xong 15/10) |
+| P6 Demo + duyệt | W4 04/11 | Phát | PASS 3 lần liên tiếp (xong 15/10) |
 
 ---
 
@@ -361,7 +402,7 @@ P0 moi truong -> P1 schema+seed -> P2 simulator --> P3 cost engine --+
 | **Trương Hoàng Phước Vinh** | Mô phỏng & cảnh báo | Simulator + budget 3 tầng + breaker + sơ đồ kiến trúc |
 | **Nguyễn Văn Quân** | Nghiên cứu nền, hiệu năng & minh chứng | Đặc tả + data dictionary + chương 1 · Index + `$percentile` + explain + chương 6 · chương 7 + `results/` + slide + checklist nộp |
 
-Quy ước Git: nhánh `feat/<phase>-<module>` → `main` (luôn chạy được) · commit conventional · tag `w1…w4` mỗi tuần.
+Quy ước Git: nhánh `feat/<phase>-<module>` → PR vào `dev` → `dev` merge vào `main` tại mỗi tag tuần (`w1…w4`); `main` luôn chạy được · commit conventional.
 
 ---
 
@@ -370,8 +411,10 @@ Quy ước Git: nhánh `feat/<phase>-<module>` → `main` (luôn chạy được
 | Tài liệu | Nội dung |
 |---|---|
 | `docs/LLM Observability Với MongoDB.md` | Nghiên cứu nền: OTel vs OpenInference, 4 chiều viễn thám, lược đồ, bảng giá động |
+| `docs/Quan_B1.1_B1.2_LLM_Observability_MongoDB.md` | Nghiên cứu B1.1–B1.2 (Quân): OTel GenAI vs OpenInference, Document vs Time Series, data dictionary 4 chiều |
 | `docs/Kế hoạch chi tiết - LLM Observability với MongoDB.md` | Mục tiêu, bố cục 7 chương, lộ trình 4 tuần, đặc tả module, DoD |
 | `docs/ke-hoach-trien-khai-code.md` | Implementation plan: cấu trúc repo, 6 phase, hợp đồng dữ liệu, test |
+| `docs/Huong-dan-chay.md` | Hướng dẫn chạy: cài đặt, demo, dashboard, dùng thật, sự cố thường gặp |
 | `docs/Đề cương - LLM Observability với MongoDB.pdf` (+ `.docx`) | Đề cương chính thức nộp khoa |
 
 Tham khảo: [OTel GenAI](https://opentelemetry.io/docs/specs/semconv/gen-ai/) · [OpenInference](https://github.com/Arize-ai/openinference) · [MongoDB $percentile](https://www.mongodb.com/docs/manual/reference/operator/aggregation/percentile/) · [Change Streams](https://www.mongodb.com/docs/manual/changeStreams/) · [OpenCode](https://opencode.ai/)
@@ -381,7 +424,7 @@ Tham khảo: [OTel GenAI](https://opentelemetry.io/docs/specs/semconv/gen-ai/) �
 ## 📄 Giấy phép & đóng góp
 
 - **License:** MIT — dùng tự do cho học tập/nghiên cứu, ghi nguồn TraceLeaf.
-- **Đóng góp:** mở issue / PR theo nhánh `feat/*`; mọi số liệu mới phải kèm script tái tạo trong `results/`.
+- **Đóng góp:** mở issue / PR theo nhánh `feat/*` vào `dev`; mọi số liệu mới phải kèm script tái tạo trong `results/`.
 
 ---
 

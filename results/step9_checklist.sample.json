@@ -1,0 +1,56 @@
+{
+  "step": 9,
+  "all_passed": true,
+  "checks": [
+    {
+      "title": "P1: Collections validator strict + 7 model_pricing records",
+      "passed": true,
+      "detail": "pricing=7/7"
+    },
+    {
+      "title": "P2: Simulator sinh du 200 traces (spans ~600-900)",
+      "passed": true,
+      "detail": "traces=201, spans=805"
+    },
+    {
+      "title": "P2: Ca agent_loop co dung 60 spans (50 OK + 10 CIRCUIT_OPEN)",
+      "passed": true,
+      "detail": "spans=60/60"
+    },
+    {
+      "title": "P3: Cong thuc 4.1-4.4 case C1 dung 0.00753 USD (+-1e-5)",
+      "passed": true,
+      "detail": "cost=0.00753"
+    },
+    {
+      "title": "P3: Invariant SUM(span.cost_usd) == trace.total_cost_usd (< 1e-6)",
+      "passed": true,
+      "detail": "mismatches=0"
+    },
+    {
+      "title": "P4a: Budget canh bao phan tang dung moc spend & khong lap",
+      "passed": true,
+      "detail": "levels=['CIRCUIT_BREAKER', 'WARN_50'] (spend 3.12/5.00 USD)"
+    },
+    {
+      "title": "P4a: Circuit breaker ngat agent loop (spans CIRCUIT_OPEN > 0)",
+      "passed": true,
+      "detail": "circuit_open_spans=10/10"
+    },
+    {
+      "title": "P4b: Worker cham 100% completed, bat co has_hallucination",
+      "passed": true,
+      "detail": "pending=0, hal_traces=5"
+    },
+    {
+      "title": "P5: 5 chi muc toi uu + $percentile t-digest tinh toan thanh cong",
+      "passed": true,
+      "detail": "spans_indexes=5"
+    },
+    {
+      "title": "He thong: Khong ton dong workspace test rac (0 leftovers)",
+      "passed": true,
+      "detail": "test_junk=0"
+    }
+  ]
+}
