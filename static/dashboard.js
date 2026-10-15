@@ -158,18 +158,26 @@ async function loadLive() {
   const rows = await (await fetch("/api/oc/sessions")).json();
   window._ocRows = rows;
   $("ocSessions").innerHTML = `<table><thead><tr><th>Session</th><th>Tiêu đề</th><th>Model</th><th class="n">Cost</th><th>Cập nhật</th><th></th></tr></thead><tbody>` +
-    rows.map((s) => `<tr><td class="mono">${String(s.id).slice(0, 18)}…</td><td>${(s.title || "").slice(0, 50)}</td><td class="mono">${s.model || ""}</td><td class="n num">${s.cost == null ? "-" : Number(s.cost).toFixed(5)}</td><td>${s.updated ? new Date(s.updated).toLocaleString("vi-VN") : "-"}</td><td>${s.tracked ? pill("đã theo dõi", "info") : `<button class="btn primary" data-track="${s.id}">Theo dõi</button>`}</td></tr>`).join("") + `</tbody></table>`;
+    rows.map((s) => `<tr><td class="mono">${String(s.id).slice(0, 18)}…</td><td>${(s.title || "").slice(0, 50)}</td><td class="mono">${s.model || ""}</td><td class="n num">${s.cost == null ? "-" : Number(s.cost).toFixed(5)}</td><td>${s.updated ? new Date(s.updated).toLocaleString("vi-VN") : "-"}</td><td>${ocTracked[s.id] ? pill("đang theo dõi", "info") : (s.tracked ? pill("đã theo dõi", "info") : `<button class="btn primary" data-track="${s.id}">Theo dõi</button>`)}</td></tr>`).join("") + `</tbody></table>`;
   document.querySelectorAll("#ocSessions [data-track]").forEach((b) => b.addEventListener("click", () => trackSession(b.dataset.track)));
 }
-let ocTracked = {}; // session_id -> {trace_id, updated}
+let ocTracked = {};
+try { ocTracked = JSON.parse(localStorage.getItem("tl-tracked") || "{}"); } catch { ocTracked = {}; }
+function saveTracked() { try { localStorage.setItem("tl-tracked", JSON.stringify(ocTracked)); } catch {} }
+function syncNote(t) { const el = $("ocSync"); if (el) el.textContent = t; }
 async function trackSession(id, quiet) {
   if (!quiet) $("ocResult").innerHTML = `<div class="empty">Đang ingest + chấm ${id}…</div>`;
   const r = await fetch("/api/oc/ingest", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ session_id: id }) });
   const d = await r.json();
-  if (!r.ok) { if (!quiet) $("ocResult").innerHTML = `<div class="empty">Lỗi: ${d.error}</div>`; return; }
+  if (!r.ok) {
+    if (!quiet) $("ocResult").innerHTML = `<div class="empty">Lỗi: ${d.error}</div>`;
+    else syncNote("ingest lỗi: " + d.error);
+    return;
+  }
   const rows = window._ocRows || [];
   const row = rows.find((s) => s.id === id);
   ocTracked[id] = { trace_id: d.trace_id, updated: row ? row.updated : Date.now() };
+  saveTracked();
   $("ocResult").innerHTML = `<div class="card"><h3 class="mono">${d.trace_id}</h3>
     <p>Spans: <b class="num">${d.spans}</b> (${d.llm} LLM + ${d.tool} TOOL) · Tính được: <b class="num">${Number(d.computed_cost_usd).toFixed(5)} USD</b> · OpenCode báo: <b class="num">${d.reported_cost_usd} USD</b> · Worker xử lý: <b class="num">${d.worker_processed}</b> · Cờ ảo giác: <b class="num">${d.hallucination_flags}</b></p>
     <p>Giá khớp: <b class="num">${d.priced_spans}/${d.llm}</b> span LLM${(d.unpriced_models && d.unpriced_models.length) ? ` · Thiếu giá: <span class="mono">${d.unpriced_models.join(", ")}</span>` : " · đủ giá"}</p>
@@ -182,17 +190,23 @@ setInterval(() => { if (document.querySelector("#page-overview").classList.conta
 // Tu dong ingest lai session dang theo doi khi co message moi (so sanh updated)
 setInterval(async () => {
   if (!document.querySelector("#page-live").classList.contains("active")) return;
-  if ($("ocAuto") && !$("ocAuto").checked) return;
+  if ($("ocAuto") && !$("ocAuto").checked) { syncNote("tự động cập nhật: tắt"); return; }
   const ids = Object.keys(ocTracked);
-  if (!ids.length) return;
+  if (!ids.length) { syncNote("chưa theo dõi session nào — nhấn Theo dõi"); return; }
   let rows;
-  try { rows = await (await fetch("/api/oc/sessions")).json(); } catch { return; }
+  try { rows = await (await fetch("/api/oc/sessions")).json(); }
+  catch { syncNote("lỗi nối server OpenCode — kiểm tra opencode serve + password"); return; }
+  if (rows.error) { syncNote("lỗi: " + rows.error); return; }
   window._ocRows = rows;
+  let dirty = false;
   for (const s of rows) {
     const t = ocTracked[s.id];
     if (t && s.updated && s.updated > t.updated) {
+      syncNote("phát hiện message mới, đang ingest " + String(s.id).slice(0, 12) + "…");
       await trackSession(s.id, true);
+      dirty = true;
       break;
     }
   }
+  if (!dirty) syncNote("đồng bộ xong " + new Date().toLocaleTimeString("vi-VN") + " — không có gì mới");
 }, 10000);
