@@ -158,7 +158,7 @@ traceleaf/
 ├── mongo/
 │   ├── 00_reset.js              # drop database (P1)
 │   ├── 01_collections.js        # createCollection + $jsonSchema (P1)
-│   ├── 03_seed.js               # model_pricing 2 kỳ + giá glm-5.3-flash (P2b) + budget 5 USD + trace tĩnh
+│   ├── 03_seed.js               # model_pricing 2 kỳ + giá glm-5.3-flash (P2b) + 4 giá openrouter (15/10) + budget 5 USD + trace tĩnh
 │   └── 02_indexes.js            # compound + partial + TTL (P5, ĐÃ CÓ)
 ├── src/
 │   ├── __init__.py              # package marker (P2)
@@ -235,7 +235,7 @@ python -c "from src.config import MONGO_URI; print(MONGO_URI)"
 mongosh "$MONGO_URI" mongo/00_reset.js
 mongosh "$MONGO_URI" mongo/01_collections.js
 mongosh "$MONGO_URI" mongo/03_seed.js
-mongosh --quiet --eval "db.model_pricing.countDocuments()"   # kỳ vọng: 3 (2 kỳ gpt-4o + 1 glm-5.3-flash)
+mongosh --quiet --eval "db.model_pricing.countDocuments()"   # kỳ vọng: 7 (2 kỳ gpt-4o + 1 glm z.ai + 4 openrouter 15/10)
 ```
 
 ---
@@ -347,7 +347,7 @@ P0 moi truong -> P1 schema+seed -> P2 simulator --> P3 cost engine --+
 | Phase | Tuần | PIC | Nghiệm thu |
 |---|---|---|---|
 | P0 Môi trường | W1 08-09/10 | Phát | `print(MONGO_URI)` in URI |
-| P1 Schema + seed | W2 15-16/10 | Phát | `model_pricing.countDocuments() = 2` (lúc nghiệm thu P1; sau P2b = 3) |
+| P1 Schema + seed | W2 15-16/10 | Phát | `model_pricing.countDocuments() = 2` (lúc nghiệm thu P1; sau P2b = 3; sau seed OR 15/10 = 7) |
 | P2 Simulator | W2 16-18/10 | Vinh | `spans ~ 600-900`, loop đúng 60 span |
 | P2b Collector | W2 18-19/10 | Phát | span khớp message + tool part |
 | P3 Cost engine | W2 18-20/10 | Phát | `pytest` pass, case 0.00753 |

@@ -54,6 +54,7 @@ mongosh "$MONGO_URI" mongo/00_reset.js     # reset DB (thứ tự: 00 → 01 →
 - ✅ **P4b hoàn thành (15/10)** — `src/eval_worker.py` (Change Streams + fallback polling 500ms + NLI mock deterministic + judge mẫu 10%) + `tests/test_eval_worker.py`; nghiệm thu trên MongoDB thật: pass 9/9 (5 unit + 4 integration), live span `pending → completed`, `flag: true` → trace cha `has_hallucination: true`, dọn sạch workspace `ws_test_p4b` (0 leftovers), `ws_banking` nguyên vẹn.
 - ✅ **P5 hoàn thành (15/10)** — `mongo/02_indexes.js` (5 chỉ mục: traces compound, spans trace_id, 2 partial, TTL 14 ngày), `pipelines/model_report.js` (aggregation $percentile approximate t-digest P50/P95/P99 duration + TTFT theo model), `pipelines/trace_tree.js` (tái lập cây trace + ước lượng depth); nghiệm thu: explain before/after chứng minh `totalDocsExamined` giảm rõ rệt (traces 2 → 1; spans 157 → 0, stage SORT → FETCH), kết quả mẫu lưu `results/explain_before.sample.json`, `explain_after.sample.json`, `model_report.sample.json`.
 - ✅ **P6 hoàn thành (15/10)** — `run_demo.py` (orchestrator 10 buoc end-to-end, ho tro `--step N`, in bang checklist tong ket buoc 9, luu results/*.sample.json); nghiem thu tren MongoDB that: chay tron 10 buoc khong loi, tat ca 10 tieu chi buoc 9 PASS lien tiep 3 lan chay (deterministic voi seed 42), invariant Σ span cost = trace total (< 1e-6), circuit breaker dung 10 spans CIRCUIT_OPEN, 0 workspace test rac.
+- ✅ **Seed giá OpenRouter (15/10)** — 4 dòng `model_pricing` provider `openrouter` (deepseek-v4.1-flash, muse-spark-1.3, gemini-3.8-flash, glm-5.3-flash) từ `GET /api/v1/models`, hiệu lực từ 15/10 (lookup lấy bản mới nhất khi trùng pattern); pricing seed = 7, checklist P6 cập nhật `== 7`.
 - Docs đã audit 07/10/2026; tồn đọng duy nhất còn lại: đề cương docx/pdf mục 7.1 ghi "sáu tuần, 13/10–23/11/2026" — user sửa tay trước khi nộp (xem ghi chú cuối §10 Kế hoạch chi tiết).
 
 ## 5. Nguyên tắc bất di bất dịch (vi phạm một điều là phá demo)
@@ -90,7 +91,7 @@ mongosh "$MONGO_URI" mongo/00_reset.js     # reset DB (thứ tự: 00 → 01 →
 | Phase | Lệnh | Kỳ vọng |
 |---|---|---|
 | P0 | `python -c "from src.config import MONGO_URI; print(MONGO_URI)"` | in URI |
-| P1 | seed xong: `db.model_pricing.countDocuments()` | = 3 (2 kỳ gpt-4o + glm-5.3-flash từ P2b; thời điểm nghiệm thu P1 = 2) |
+| P1 | seed xong: `db.model_pricing.countDocuments()` | = 7 (2 kỳ gpt-4o + 1 glm z.ai + 4 openrouter 15/10; lúc nghiệm thu P1 = 2, sau P2b = 3) |
 | P2 | `python -m src.simulator --traces 200` | spans ≈ 600–900; ca `agent_loop` đúng 60 span |
 | P2b | collector ingest 1 session thật | span khớp message assistant + tool part; có tag `opencode` |
 | P3 | `pytest tests/test_cost_engine.py -q` | pass đủ 4 case (C1 = 0.00753) |

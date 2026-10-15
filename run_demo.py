@@ -246,6 +246,72 @@ def step_1_init() -> dict[str, Any]:
                     "reasoning_output": 0.50,
                 },
             },
+            # Seed OR 15/10/2026: gia kenh OpenRouter (mirror mongo/03_seed.js,
+            # truong thieu gia dinh: cache_write = uncached, reasoning = output)
+            {
+                "_id": "price_or_deepseek_v41flash_202610",
+                "provider": "openrouter",
+                "model_pattern": "^deepseek/deepseek-v4\\.1-flash$",
+                "effective_from": datetime(2026, 10, 15, tzinfo=timezone.utc),
+                "effective_to": None,
+                "unit": "USD_PER_1M_TOKENS",
+                "source": "openrouter /api/v1/models 2026-10-15",
+                "rates": {
+                    "uncached_input": 0.01584,
+                    "cache_read_input": 0.0054,
+                    "cache_write_input": 0.01584,
+                    "standard_output": 0.891,
+                    "reasoning_output": 0.891,
+                },
+            },
+            {
+                "_id": "price_or_musespark13_202610",
+                "provider": "openrouter",
+                "model_pattern": "muse-spark-1\\.3-contributor",
+                "effective_from": datetime(2026, 10, 15, tzinfo=timezone.utc),
+                "effective_to": None,
+                "unit": "USD_PER_1M_TOKENS",
+                "source": "openrouter /api/v1/models 2026-10-15",
+                "rates": {
+                    "uncached_input": 0.10,
+                    "cache_read_input": 0.002,
+                    "cache_write_input": 0.10,
+                    "standard_output": 0.20,
+                    "reasoning_output": 0.20,
+                },
+            },
+            {
+                "_id": "price_or_gemini38flash_202610",
+                "provider": "openrouter",
+                "model_pattern": "gemini-3\\.8-flash",
+                "effective_from": datetime(2026, 10, 15, tzinfo=timezone.utc),
+                "effective_to": None,
+                "unit": "USD_PER_1M_TOKENS",
+                "source": "openrouter /api/v1/models 2026-10-15",
+                "rates": {
+                    "uncached_input": 0.75,
+                    "cache_read_input": 0.075,
+                    "cache_write_input": 0.0416667,
+                    "standard_output": 3.75,
+                    "reasoning_output": 3.75,
+                },
+            },
+            {
+                "_id": "price_or_glm53flash_202610",
+                "provider": "openrouter",
+                "model_pattern": "glm-5\\.3-flash",
+                "effective_from": datetime(2026, 10, 15, tzinfo=timezone.utc),
+                "effective_to": None,
+                "unit": "USD_PER_1M_TOKENS",
+                "source": "openrouter /api/v1/models 2026-10-15",
+                "rates": {
+                    "uncached_input": 0.036,
+                    "cache_read_input": 0.01125,
+                    "cache_write_input": 0.036,
+                    "standard_output": 0.90,
+                    "reasoning_output": 0.90,
+                },
+            },
         ])
 
         # Budget ws_banking 5.0 USD
@@ -352,7 +418,7 @@ def step_1_init() -> dict[str, Any]:
     span_count = DB.spans.count_documents({})
 
     print(f"[step 1] Ket qua: 4 collections san sang.")
-    print(f"         - model_pricing: {pricing_count} ban ghi (ky vong: 3)")
+    print(f"         - model_pricing: {pricing_count} ban ghi (ky vong: 7 = 2 gpt-4o + 1 glm z.ai + 4 openrouter)")
     print(f"         - budgets: workspace {budget_doc.get('workspace_id')}, limit {budget_doc.get('budget_limit_usd')} USD")
     print(f"         - traces / spans khoi tao: {trace_count} trace, {span_count} spans")
 
@@ -725,7 +791,7 @@ def step_9_checklist() -> bool:
 
     # 1. P1: collections + pricing
     pricing_count = DB.model_pricing.count_documents({})
-    checks.append(("P1: Collections validator strict + 3 model_pricing records", pricing_count == 3, f"pricing={pricing_count}/3"))
+    checks.append(("P1: Collections validator strict + 7 model_pricing records", pricing_count == 7, f"pricing={pricing_count}/7"))
 
     # 2. P2: simulator traces ~200, spans ~600-900
     total_traces = DB.traces.count_documents({"workspace_id": "ws_banking"})

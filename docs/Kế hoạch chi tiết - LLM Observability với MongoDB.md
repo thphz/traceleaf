@@ -276,7 +276,7 @@ traceleaf/
 
 ## 6. Kịch bản demo end-to-end (tổng duyệt tuần 4)
 
-1. `03_seed.js`: nạp bảng giá gpt-4o (2 kỳ hiệu lực) + dòng giá `glm-5.3-flash` (P2b) + ngân sách `budget_limit = 5 USD`.
+1. `03_seed.js`: nạp bảng giá gpt-4o (2 kỳ hiệu lực) + dòng giá `glm-5.3-flash` (P2b) + 4 dòng giá OpenRouter 15/10 + ngân sách `budget_limit = 5 USD`.
 2. `simulator.py` sinh ~200 traces/spans, cài 4 ca đặc biệt:
    - **Ca thường:** có cache_read/miss trộn lẫn → chứng minh công thức 4.2.
    - **Ca agent lặp vô hạn:** 1 trace 60 span trong 2 phút → tầng 3 circuit breaker ngắt, log cảnh báo burn-rate.

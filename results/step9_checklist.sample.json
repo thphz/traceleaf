@@ -3,9 +3,9 @@
   "all_passed": true,
   "checks": [
     {
-      "title": "P1: Collections validator strict + 3 model_pricing records",
+      "title": "P1: Collections validator strict + 7 model_pricing records",
       "passed": true,
-      "detail": "pricing=3/3"
+      "detail": "pricing=7/7"
     },
     {
       "title": "P2: Simulator sinh du 200 traces (spans ~600-900)",

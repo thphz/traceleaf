@@ -28,9 +28,39 @@
       effective_from: ISODate("2026-10-12"), effective_to: null,
       unit: "USD_PER_1M_TOKENS",
       rates: { uncached_input: 0.15, cache_read_input: 0.03, cache_write_input: 0.15,
-               standard_output: 0.50, reasoning_output: 0.50 } }
+               standard_output: 0.50, reasoning_output: 0.50 } },
+    // Seed OR 15/10/2026: gia kenh OpenRouter (GET https://openrouter.ai/api/v1/models,
+    // don vi goc USD/token -> x1M; source + ngay fetch luu kem de truy vet kenh thanh toan).
+    // Truong API khong cong bo thi gia dinh theo tien le P2b va GHI RO tai day:
+    // cache_write = uncached, reasoning = standard_output.
+    // Hieu luc tu 15/10 tro di (lookup lay ban effective_from moi nhat khi trung pattern,
+    // vd glm-5.3-flash tu 15/10 se dung gia OR thay vi gia z.ai 12/10 — dung ban chat gia dong).
+    { _id: "price_or_deepseek_v41flash_202610", provider: "openrouter",
+      model_pattern: "^deepseek/deepseek-v4\\.1-flash$",
+      effective_from: ISODate("2026-10-15"), effective_to: null,
+      unit: "USD_PER_1M_TOKENS", source: "openrouter /api/v1/models 2026-10-15",
+      rates: { uncached_input: 0.01584, cache_read_input: 0.0054, cache_write_input: 0.01584,
+               standard_output: 0.891, reasoning_output: 0.891 } },
+    { _id: "price_or_musespark13_202610", provider: "openrouter",
+      model_pattern: "muse-spark-1\\.3-contributor",
+      effective_from: ISODate("2026-10-15"), effective_to: null,
+      unit: "USD_PER_1M_TOKENS", source: "openrouter /api/v1/models 2026-10-15",
+      rates: { uncached_input: 0.10, cache_read_input: 0.002, cache_write_input: 0.10,
+               standard_output: 0.20, reasoning_output: 0.20 } },
+    { _id: "price_or_gemini38flash_202610", provider: "openrouter",
+      model_pattern: "gemini-3\\.8-flash",
+      effective_from: ISODate("2026-10-15"), effective_to: null,
+      unit: "USD_PER_1M_TOKENS", source: "openrouter /api/v1/models 2026-10-15",
+      rates: { uncached_input: 0.75, cache_read_input: 0.075, cache_write_input: 0.0416667,
+               standard_output: 3.75, reasoning_output: 3.75 } },
+    { _id: "price_or_glm53flash_202610", provider: "openrouter",
+      model_pattern: "glm-5\\.3-flash",
+      effective_from: ISODate("2026-10-15"), effective_to: null,
+      unit: "USD_PER_1M_TOKENS", source: "openrouter /api/v1/models 2026-10-15",
+      rates: { uncached_input: 0.036, cache_read_input: 0.01125, cache_write_input: 0.036,
+               standard_output: 0.90, reasoning_output: 0.90 } }
   ]);
-  print("[03] model_pricing: " + db.model_pricing.countDocuments({}) + " docs (ky vong 3).");
+  print("[03] model_pricing: " + db.model_pricing.countDocuments({}) + " docs (ky vong 7: 2 gpt-4o + 1 glm z.ai + 4 openrouter).");
 
   // --- 2. budgets: doc env neu co, fallback 5.0 / [0.5,0.8,1.0] ---
   const budgetLimit = parseFloat(process.env.BUDGET_LIMIT_USD || "5.0");
