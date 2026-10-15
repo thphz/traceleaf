@@ -168,19 +168,27 @@ traceleaf/
 │   ├── cost_engine.py           # công thức 4.1-4.4 (P3)
 │   ├── budget_alert.py          # 3 tầng cảnh báo + circuit breaker (P4a)
 │   └── eval_worker.py           # worker NLI/judge bất đồng bộ (P4b)
+│   ├── dashboard.py             # dashboard Flask + SSE realtime (P7, ĐÃ CÓ)
 ├── pipelines/
 │   ├── model_report.js          # $percentile theo model (P5, ĐÃ CÓ)
 │   └── trace_tree.js            # tái lập cây trace (P5, ĐÃ CÓ)
+├── templates/
+│   └── dashboard.html           # UI dashboard 5 trang (P7, ĐÃ CÓ)
+├── static/
+│   ├── dashboard.css            # style ops-console sáng/tối (P7)
+│   └── dashboard.js             # fetch JSON + SSE realtime (P7)
 ├── tests/
 │   ├── test_opencode_collector.py # 6 case mapping + idempotency + cursor (P2b, ĐÃ CÓ)
 │   ├── fixtures/                # snapshot API v2 thật (session + messages)
 │   ├── test_cost_engine.py      # 4 case (P3)
+│   ├── test_eval_worker.py      # NLI deterministic + live pending→completed (P4b, ĐÃ CÓ)
+│   ├── test_dashboard.py        # API + SSE + write hạn chế (P7, ĐÃ CÓ)
 │   └── test_budget_alert.py     # ngưỡng 50/80/100 không lặp + breaker (P4a, ĐÃ CÓ)
 ├── results/                     # kết quả chạy phục vụ báo cáo (P5-P6)
 └── docs/                        # nghiên cứu, kế hoạch, đề cương
 ```
 
-> Trạng thái hiện tại (W2–W4): Hoàn thành toàn bộ code P0–P6 (15/10/2026). P1 xong; P2b xong (`opencode_collector.py`, OpenCode v2.0.26, `model_pricing.countDocuments() = 3`, live 155 spans tag `opencode`). P2 xong (`--traces 200` trên MongoDB thật: 803 spans, ca `agent_loop` đúng 60 span, deterministic). P4a xong (`src/budget_alert.py` + 7 tests B1–B7 pass trên MongoDB thật, 3 mốc cảnh báo không lặp, circuit breaker ngắt theo span count và burn rate, xong 13/10). P3 xong 15/10 (`src/cost_engine.py` + `tests/test_cost_engine.py`: pass 11/11 trên MongoDB thật, C1 = 0.00753; hook `charge()` đã nối P4a; `ws_test_p3` sạch, `ws_banking` nguyên vẹn). P4b xong 15/10 (`src/eval_worker.py` + `tests/test_eval_worker.py`: pass 9/9 trên MongoDB thật, span `pending→completed`, trace cha `has_hallucination:true`). P5 xong 15/10 (`mongo/02_indexes.js`, `pipelines/model_report.js`, `pipelines/trace_tree.js`, explain before/after chứng minh `totalDocsExamined` giảm rõ rệt, kết quả lưu `results/*.sample.json`). P6 xong 15/10 (`run_demo.py` chạy trọn 10 bước, checklist bước 9 PASS liên tiếp 3 lần). Toàn bộ 33 unit/integration tests pass.
+> Trạng thái hiện tại (W2–W4): Hoàn thành toàn bộ code P0–P6 (15/10/2026). P1 xong; P2b xong (`opencode_collector.py`, OpenCode v2.0.26, `model_pricing.countDocuments() = 3`, live 155 spans tag `opencode`). P2 xong (`--traces 200` trên MongoDB thật: 803 spans, ca `agent_loop` đúng 60 span, deterministic). P4a xong (`src/budget_alert.py` + 7 tests B1–B7 pass trên MongoDB thật, 3 mốc cảnh báo không lặp, circuit breaker ngắt theo span count và burn rate, xong 13/10). P3 xong 15/10 (`src/cost_engine.py` + `tests/test_cost_engine.py`: pass 11/11 trên MongoDB thật, C1 = 0.00753; hook `charge()` đã nối P4a; `ws_test_p3` sạch, `ws_banking` nguyên vẹn). P4b xong 15/10 (`src/eval_worker.py` + `tests/test_eval_worker.py`: pass 9/9 trên MongoDB thật, span `pending→completed`, trace cha `has_hallucination:true`). P5 xong 15/10 (`mongo/02_indexes.js`, `pipelines/model_report.js`, `pipelines/trace_tree.js`, explain before/after chứng minh `totalDocsExamined` giảm rõ rệt, kết quả lưu `results/*.sample.json`). P6 xong 15/10 (`run_demo.py` chạy trọn 10 bước, checklist bước 9 PASS liên tiếp 3 lần). P7 xong 15/10 (dashboard Flask + SSE realtime 5 trang, API đọc + ghi hạn chế có xác nhận, 8 tests pass). Toàn bộ 41 unit/integration tests pass.
 
 
 **Vì sao tách `traces` / `spans`?** Một phiên agent dài có hàng trăm span — nhét chung sẽ chạm giới hạn **16MB BSON**.
@@ -193,7 +201,7 @@ traceleaf/
 |---|---|---|
 | MongoDB Community Server | **>= 7.0** (cần `$percentile`) | Khuyến nghị 8.x, chạy service local |
 | mongosh | bản mới | chạy script init/seed |
-| Python | **3.12** | `pip install pymongo python-dotenv pytest` |
+| Python | **3.12** | `pip install pymongo python-dotenv pytest flask flask` |
 | OpenCode (tùy chọn, P2b) | v2.0.26 (pin) | agent coding OSS = nguồn telemetry thật |
 
 > BẮT BUỘC: **single-node replica set** — Change Streams (eval worker) KHÔNG chạy trên standalone.
@@ -223,7 +231,7 @@ mongosh --quiet --eval "db.hello().isWritablePrimary"  # phải trả true
 ```bash
 cd /d/TraceLeaf
 python -m venv .venv && source .venv/Scripts/activate
-pip install pymongo python-dotenv pytest
+pip install pymongo python-dotenv pytest flask
 
 cp .env.example .env
 python -c "from src.config import MONGO_URI; print(MONGO_URI)"

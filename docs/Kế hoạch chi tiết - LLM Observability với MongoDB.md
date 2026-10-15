@@ -262,11 +262,17 @@ traceleaf/
 ├── pipelines/
 │   ├── model_report.js          # aggregation $percentile theo mô hình (P5, ĐÃ CÓ)
 │   └── trace_tree.js            # tái lập cây trace (P5, ĐÃ CÓ)
+├── templates/
+│   └── dashboard.html           # UI dashboard 5 trang (P7, ĐÃ CÓ)
+├── static/
+│   ├── dashboard.css            # style ops-console sáng/tối (P7)
+│   └── dashboard.js             # fetch JSON + SSE realtime (P7)
 ├── tests/
 │   ├── test_opencode_collector.py  # 6 case ánh xạ + idempotency + cursor (P2b, ĐÃ CÓ)
 │   ├── fixtures/                   # snapshot API v2 thật (P2b, ĐÃ CÓ)
 │   ├── test_cost_engine.py      # 4 case công thức (C1 = 0.00753) (P3, ĐÃ CÓ)
 │   ├── test_eval_worker.py        # NLI deterministic + live pending→completed (P4b, ĐÃ CÓ)
+│   ├── test_dashboard.py          # API + SSE + write hạn chế (P7, ĐÃ CÓ)
 │   └── test_budget_alert.py     # ngưỡng 50/80/100 không lặp (P4a, ĐÃ CÓ)
 ├── run_demo.py                  # orchestrator end-to-end (P6, ĐÃ CÓ)
 └── results/                     # kết quả chạy (bảng, explain) đưa vào báo cáo
@@ -323,6 +329,7 @@ Nguyên tắc làm việc: mỗi tuần mỗi người nộp phần việc trư�
 **Slide & tổng duyệt (D):**
 - [ ] Slide 12–15 trang, có ảnh chụp demo thật.
 - [x] Chạy kịch bản mục 6 nguyên vẹn một lần không lỗi (run_demo.py PASS liên tiếp 3 lần, xong 15/10).
+- [x] Dashboard realtime hỗ trợ demo/thuyết trình (P7 ngoài đề cương, xong 15/10: Flask + SSE, 5 trang, API 200).
 
 ---
 

@@ -1,0 +1,72 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>TraceLeaf Dashboard</title>
+<link rel="stylesheet" href="/static/dashboard.css">
+</head>
+<body>
+<div class="layout">
+  <aside class="sidebar">
+    <div class="brand">🍃 TraceLeaf<small>LLM Observability</small></div>
+    <nav class="nav" id="nav">
+      <button data-page="overview" class="active">◈ <span>Tổng quan</span></button>
+      <button data-page="traces">☰ <span>Traces</span></button>
+      <button data-page="hal">⚑ <span>Ảo giác</span></button>
+      <button data-page="budget">◉ <span>Ngân sách</span></button>
+      <button data-page="pricing">₫ <span>Bảng giá</span></button>
+    </nav>
+    <div class="side-foot">
+      <div class="live" id="live"><i></i><span>realtime: ngắt</span></div>
+      <button class="btn" id="theme">Chế độ tối</button>
+    </div>
+  </aside>
+  <main>
+    <section class="page active" id="page-overview">
+      <h1>Tổng quan</h1>
+      <p class="sub">Trạng thái hệ thống theo thời gian thực từ MongoDB.</p>
+      <div class="grid" id="kpis"></div>
+      <h2>Ngân sách ws_banking</h2>
+      <div class="card"><div id="budgetBox"></div></div>
+      <h2>5 trace đắt nhất</h2>
+      <div id="topBox"></div>
+      <h2>Cảnh báo mới nhất</h2>
+      <div id="alertsBox"></div>
+    </section>
+    <section class="page" id="page-traces">
+      <h1>Traces</h1>
+      <p class="sub">Nhấn vào dòng để mở cây trace và chi tiết span.</p>
+      <div class="toolbar">
+        <input id="fWorkspace" placeholder="workspace_id (vd ws_banking)">
+        <input id="fTag" placeholder="tag (vd agent_loop)">
+        <select id="fStatus"><option value="">mọi status</option><option>success</option><option>circuit_open</option></select>
+        <button class="btn primary" id="fGo">Lọc</button>
+      </div>
+      <div id="traceBox"></div>
+    </section>
+    <section class="page" id="page-hal">
+      <h1>Hàng đợi ảo giác</h1>
+      <p class="sub">Span bị worker gắn cờ — xác nhận hoặc bác bỏ kết quả.</p>
+      <div id="halBox"></div>
+    </section>
+    <section class="page" id="page-budget">
+      <h1>Ngân sách &amp; cảnh báo</h1>
+      <p class="sub">3 tầng 50/80/100 + circuit breaker. Thao tác ghi cần xác nhận.</p>
+      <div id="budgetPage"></div>
+      <h2>Timeline cảnh báo</h2>
+      <div id="alertsPage"></div>
+    </section>
+    <section class="page" id="page-pricing">
+      <h1>Bảng giá</h1>
+      <p class="sub">Giá theo kênh và cửa sổ hiệu lực + máy tính thử case C1.</p>
+      <div id="pricingBox"></div>
+      <h2>Máy tính thử (C1: input 2100 / cache_read 1536 / output 420)</h2>
+      <div class="card"><div id="calcBox"></div></div>
+    </section>
+  </main>
+</div>
+<div class="drawer" id="drawer"><button class="btn" id="drawerClose">Đóng</button><div id="drawerBody"></div></div>
+<script src="/static/dashboard.js"></script>
+</body>
+</html>

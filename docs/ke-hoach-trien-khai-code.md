@@ -47,7 +47,7 @@
 ```bash
 cd /d/TraceLeaf
 python -m venv .venv && source .venv/Scripts/activate
-pip install pymongo python-dotenv
+pip install pymongo python-dotenv flask
 ```
 
 ### 2.3. Khởi tạo repo
@@ -94,14 +94,21 @@ traceleaf/
 │   ├── cost_engine.py           # công thức 4.1–4.4 (Phase 3)
 │   ├── budget_alert.py          # 3 tầng cảnh báo + circuit breaker (Phase 4)
 │   └── eval_worker.py           # worker NLI/judge bất đồng bộ (Phase 4)
+│   ├── dashboard.py             # dashboard Flask + SSE realtime (Phase 7, ĐÃ CÓ)
 ├── pipelines/
 │   ├── model_report.js          # $percentile theo mô hình (Phase 5, ĐÃ CÓ)
 │   └── trace_tree.js            # tái lập cây trace (Phase 5, ĐÃ CÓ)
+├── templates/
+│   └── dashboard.html           # UI dashboard 5 trang (Phase 7, ĐÃ CÓ)
+├── static/
+│   ├── dashboard.css            # style ops-console sáng/tối (Phase 7)
+│   └── dashboard.js             # fetch JSON + SSE realtime (Phase 7)
 ├── tests/
 │   ├── test_opencode_collector.py  # 6 case mapping + idempotency + cursor (Phase 2b, ĐÃ CÓ)
 │   ├── fixtures/                   # snapshot API v2 thật session + messages (Phase 2b, ĐÃ CÓ)
 │   ├── test_cost_engine.py      (Phase 3, ĐÃ CÓ)
 │   ├── test_eval_worker.py      (Phase 4b, ĐÃ CÓ)
+│   ├── test_dashboard.py        (Phase 7, ĐÃ CÓ)
 │   └── test_budget_alert.py     (Phase 4, ĐÃ CÓ)
 ├── run_demo.py                  # orchestrator end-to-end (Phase 6, ĐÃ CÓ)
 └── results/                     # kết quả chạy phục vụ báo cáo (Phase 5–6)
@@ -148,7 +155,7 @@ JUDGE_SAMPLE_RATE=0.10           # LLM-as-a-Judge lấy mẫu 10%
 NLI_MODEL_NAME=mock-nli-v1
 ```
 
-`config.py` export các hằng đã parse (tuple thresholds, float limit…). Mọi module chỉ import từ đây.
+`config.py` export các hằng đã parse (tuple thresholds, float limit…). Mọi module chỉ import từ đây. P7 dashboard không thêm biến `.env` (port qua CLI `--port`, mặc định 5000).
 
 ### 5.2. `mongo/01_collections.js` — schema validator
 
@@ -441,6 +448,7 @@ Ràng buộc bắt buộc tại các "mối nối":
 - [x] **P4b** — eval worker change streams + fallback polling (W3, xong 15/10: pass 9/9 trên MongoDB thật)
 - [x] **P5** — indexes + $percentile + bằng chứng explain (W4, xong 15/10: explain before/after chứng minh totalDocsExamined giảm rõ, kết quả lưu results/*.sample.json)
 - [x] **P6** — run_demo + README + tổng duyệt 3 lần PASS (W4, xong 15/10: 10 bước demo chạy trọn vẹn, checklist bước 9 PASS liên tiếp 3 lần)
+- [x] **P7** — dashboard Flask + SSE realtime 5 trang (ngoài đề cương, xong 15/10: API 200, SSE kết nối, pytest 8/8)
 
 ---
 
