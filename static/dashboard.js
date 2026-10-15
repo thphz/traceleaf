@@ -134,13 +134,23 @@ async function loadPricing() {
   }
 }
 
-// --- Realtime SSE ---
+// --- Realtime SSE: trang dang mo tu tai khi DB thay doi (debounce 2s) ---
+let _rtTimer = null;
+function activePage() {
+  const b = document.querySelector(".nav button.active");
+  return b ? b.dataset.page : "overview";
+}
+function refreshActive() {
+  if ($("drawer").classList.contains("open")) return;
+  loadPage(activePage());
+}
 function connectSSE() {
   const es = new EventSource("/api/events");
   es.onopen = () => { $("live").className = "live on"; $("live").querySelector("span").textContent = "realtime: trực tiếp"; };
   es.onerror = () => { $("live").className = "live"; $("live").querySelector("span").textContent = "realtime: đang nối lại…"; };
-  es.addEventListener("span", () => loadOverview());
-  es.addEventListener("tick", () => loadOverview());
+  const kick = () => { if (_rtTimer) return; _rtTimer = setTimeout(() => { _rtTimer = null; refreshActive(); }, 2000); };
+  es.addEventListener("span", kick);
+  es.addEventListener("tick", kick);
 }
 function loadPage(p) {
   ({ overview: loadOverview, traces: loadTraces, hal: loadHal, budget: loadBudget, pricing: loadPricing, live: loadLive })[p]();
@@ -155,8 +165,15 @@ async function loadLive() {
     ? `Server: ${pill("trực tuyến", "ok")} · ${st.sessions} sessions · Auth: ${st.auth_configured ? "đã cấu hình" : "chưa (OPENCODE_SERVER_PASSWORD)"}`
     : `<div class="empty">Chưa nối được OpenCode server (${st.error || ""}). Hãy chạy <span class="mono">opencode serve</span> rồi đặt OPENCODE_SERVER_PASSWORD trước khi mở dashboard.</div>`;
   if (!st.reachable) { $("ocSessions").innerHTML = ""; return; }
-  const rows = await (await fetch("/api/oc/sessions")).json();
+  renderOcSessions(await (await fetch("/api/oc/sessions")).json());
+}
+let _ocSig = "";
+function renderOcSessions(rows) {
   window._ocRows = rows;
+  const sig = rows.map((s) => s.id + ":" + s.updated).join("|");
+  if (sig === _ocSig && $("ocSessions").dataset.rendered) return;
+  _ocSig = sig;
+  $("ocSessions").dataset.rendered = "1";
   $("ocSessions").innerHTML = `<table><thead><tr><th>Session</th><th>Tiêu đề</th><th>Model</th><th class="n">Cost</th><th>Cập nhật</th><th></th></tr></thead><tbody>` +
     rows.map((s) => `<tr><td class="mono">${String(s.id).slice(0, 18)}…</td><td>${(s.title || "").slice(0, 50)}</td><td class="mono">${s.model || ""}</td><td class="n num">${s.cost == null ? "-" : Number(s.cost).toFixed(5)}</td><td>${s.updated ? new Date(s.updated).toLocaleString("vi-VN") : "-"}</td><td>${ocTracked[s.id] ? pill("đang theo dõi", "info") : (s.tracked ? pill("đã theo dõi", "info") : `<button class="btn primary" data-track="${s.id}">Theo dõi</button>`)}</td></tr>`).join("") + `</tbody></table>`;
   document.querySelectorAll("#ocSessions [data-track]").forEach((b) => b.addEventListener("click", () => trackSession(b.dataset.track)));
@@ -178,6 +195,9 @@ async function trackSession(id, quiet) {
   const row = rows.find((s) => s.id === id);
   ocTracked[id] = { trace_id: d.trace_id, updated: row ? row.updated : Date.now() };
   saveTracked();
+  renderTrackResult(d);
+}
+function renderTrackResult(d) {
   $("ocResult").innerHTML = `<div class="card"><h3 class="mono">${d.trace_id}</h3>
     <p>Spans: <b class="num">${d.spans}</b> (${d.llm} LLM + ${d.tool} TOOL) · Tính được: <b class="num">${Number(d.computed_cost_usd).toFixed(5)} USD</b> · OpenCode báo: <b class="num">${d.reported_cost_usd} USD</b> · Worker xử lý: <b class="num">${d.worker_processed}</b> · Cờ ảo giác: <b class="num">${d.hallucination_flags}</b></p>
     <p>Giá khớp: <b class="num">${d.priced_spans}/${d.llm}</b> span LLM${(d.unpriced_models && d.unpriced_models.length) ? ` · Thiếu giá: <span class="mono">${d.unpriced_models.join(", ")}</span>` : " · đủ giá"}</p>
@@ -197,7 +217,7 @@ setInterval(async () => {
   try { rows = await (await fetch("/api/oc/sessions")).json(); }
   catch { syncNote("lỗi nối server OpenCode — kiểm tra opencode serve + password"); return; }
   if (rows.error) { syncNote("lỗi: " + rows.error); return; }
-  window._ocRows = rows;
+  renderOcSessions(rows);
   let dirty = false;
   for (const s of rows) {
     const t = ocTracked[s.id];
