@@ -252,3 +252,39 @@ def test_c10_unknown_model_cost_zero_with_warning(clean_db, capsys):
 def test_c11_unknown_span_raises(clean_db):
     with pytest.raises(ValueError, match="khong ton tai"):
         cost_engine.apply_span(f"{SPAN_PFX}missing")
+
+
+def test_c12_normalize_strips_channel_suffixes():
+    assert cost_engine.normalize_model("muse-spark-1.3-contributor-free") == "muse-spark-1.3-contributor"
+    assert cost_engine.normalize_model("ag/gemini-3.8-flash-high") == "ag/gemini-3.8-flash"
+    assert cost_engine.normalize_model("deepseek/deepseek-v4.1-flash") == "deepseek/deepseek-v4.1-flash"
+    assert cost_engine.normalize_model("gpt-4o-2024-08-06:batch") == "gpt-4o-2024-08-06"
+    assert cost_engine.normalize_model("") == ""
+
+
+def test_c13_lookup_falls_back_to_normalized_id(clean_db):
+    """ID kenh router (hau to -free/-high) van tra dung bang gia goc."""
+    db = clean_db
+    db.model_pricing.insert_one({
+        "_id": f"{PRICE_PFX}norm",
+        "provider": "test",
+        "model_pattern": "^musespark-test-9$",
+        "effective_from": _dt(2026, 1, 1),
+        "effective_to": None,
+        "unit": "USD_PER_1M_TOKENS",
+        "rates": dict(RATES_Q3),
+    })
+    try:
+        hit = cost_engine.lookup_pricing("musespark-test-9-free", _dt(2026, 10, 20))
+        assert hit is not None and hit["_id"] == f"{PRICE_PFX}norm"
+    finally:
+        db.model_pricing.delete_many({"_id": f"{PRICE_PFX}norm"})
+
+
+def test_c14_apply_stamps_pricing_id(clean_db):
+    """apply_span dong dau pricing_id de dashboard doi chieu 'tinh dung gia'."""
+    db = clean_db
+    tid, sid = _mk_trace_span(db, "priceid", _dt(2026, 10, 6), {"input_tokens": 100, "output_tokens": 50})
+    cost_engine.apply_span(sid)
+    doc = db.spans.find_one({"_id": sid})
+    assert doc["pricing_id"] == f"{PRICE_PFX}q3"

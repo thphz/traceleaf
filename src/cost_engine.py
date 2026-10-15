@@ -77,11 +77,38 @@ def span_cost(usage: dict[str, Any], rates: dict[str, Any]) -> float:
     return round((c_in + c_out) / PER_M, 5)
 
 
+# Hau to kenh/router tren model ID cua session that (vd '-free', ':batch',
+# '-high') — strip de tra dung bang gia goc truoc khi bo tay.
+MODEL_CHANNEL_SUFFIXES = (":free", ":batch", "-free", "-high", "-low", "-medium")
+
+
+def normalize_model(model: str) -> str:
+    """Chuan hoa model ID ve dang goc: cat hau to kenh lap lai den khi on dinh."""
+    m = (model or "").strip()
+    while True:
+        for suf in MODEL_CHANNEL_SUFFIXES:
+            if m.endswith(suf) and len(m) > len(suf):
+                m = m[: -len(suf)]
+                break
+        else:
+            return m
+
+
 def lookup_pricing(model: str, at: datetime) -> dict | None:
     """Tra gia theo cua so thoi gian; nhieu ban ghi -> lay ban moi nhat.
 
     Dieu kien: re.search(model_pattern, model) VA effective_from <= at < (effective_to | vo han).
+    Thu ID goc truoc, roi thu dang chuan hoa (cat hau to kenh) de bat dung model
+    dang duoc chon trong session that.
     """
+    for cand in dict.fromkeys([model or "", normalize_model(model)]):
+        hit = _lookup_exact(cand, at)
+        if hit is not None:
+            return hit
+    return None
+
+
+def _lookup_exact(model: str, at: datetime) -> dict | None:
     at = _ensure_aware(at)
     candidates: list[dict] = []
     for doc in DB.model_pricing.find({}):
@@ -121,6 +148,7 @@ def apply_span(span_id: str) -> float:
 
     usage: dict = span.get("usage") or {}
     trace_id = span.get("trace_id")
+    pricing_id: str | None = None
 
     if not usage:
         # AGENT/TOOL/RETRIEVER khong co usage -> phi 0
@@ -140,9 +168,11 @@ def apply_span(span_id: str) -> float:
             print(f"[WARN] No pricing for model '{model}' at {at.isoformat()} -> cost 0")
             cost = 0.0
         else:
+            pricing_id = str(pricing.get("_id"))
             cost = span_cost(usage, pricing.get("rates", {}))
 
-    DB.spans.update_one({"_id": span_id}, {"$set": {"cost_usd": cost}})
+    # Audit trail: luu dong gia da dung de doi chieu "tinh dung gia" tren dashboard
+    DB.spans.update_one({"_id": span_id}, {"$set": {"cost_usd": cost, "pricing_id": pricing_id}})
 
     if trace_id:
         DB.traces.update_one(

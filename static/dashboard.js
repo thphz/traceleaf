@@ -167,6 +167,7 @@ async function trackSession(id) {
   if (!r.ok) { $("ocResult").innerHTML = `<div class="empty">Lỗi: ${d.error}</div>`; return; }
   $("ocResult").innerHTML = `<div class="card"><h3 class="mono">${d.trace_id}</h3>
     <p>Spans: <b class="num">${d.spans}</b> (${d.llm} LLM + ${d.tool} TOOL) · Tính được: <b class="num">${Number(d.computed_cost_usd).toFixed(5)} USD</b> · OpenCode báo: <b class="num">${d.reported_cost_usd} USD</b> · Worker xử lý: <b class="num">${d.worker_processed}</b> · Cờ ảo giác: <b class="num">${d.hallucination_flags}</b></p>
+    <p>Giá khớp: <b class="num">${d.priced_spans}/${d.llm}</b> span LLM${(d.unpriced_models && d.unpriced_models.length) ? ` · Thiếu giá: <span class="mono">${d.unpriced_models.join(", ")}</span>` : " · đủ giá"}</p>
     <p><button class="btn" id="ocOpen">Mở cây trace</button> <button class="btn" id="ocReload">Tải lại danh sách</button></p></div>`;
   $("ocOpen").addEventListener("click", () => openTrace(d.trace_id));
   $("ocReload").addEventListener("click", loadLive);

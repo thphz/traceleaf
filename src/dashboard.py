@@ -328,12 +328,18 @@ def api_oc_ingest():
     reported = round(sum(float((s.get("io") or {}).get("metadata", {}).get("opencode_reported_cost") or 0)
                          for s in spans if s.get("span_kind") == "LLM"), 8)
     flags = sum(1 for s in spans if ((s.get("evaluations") or {}).get("hallucination") or {}).get("flag"))
+    llm_with_usage = [s for s in spans if s.get("span_kind") == "LLM" and s.get("usage")]
+    priced = sum(1 for s in llm_with_usage if s.get("pricing_id"))
+    unpriced_models = sorted({str((s.get("model_config") or {}).get("response_model"))
+                              for s in llm_with_usage if not s.get("pricing_id")})
     return jsonify(_jsonable({
         "trace_id": tid, "spans": len(spans),
         "llm": sum(1 for s in spans if s.get("span_kind") == "LLM"),
         "tool": sum(1 for s in spans if s.get("span_kind") == "TOOL"),
         "computed_cost_usd": cost["total_cost_usd"],
         "reported_cost_usd": reported,
+        "priced_spans": priced,
+        "unpriced_models": unpriced_models,
         "worker_processed": done,
         "hallucination_flags": flags,
     }))
