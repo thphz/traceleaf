@@ -1,0 +1,48 @@
+{
+  "step": 6,
+  "completed_spans": 805,
+  "pending_spans": 0,
+  "hallucination_traces_count": 5,
+  "hallucination_traces": [
+    {
+      "_id": "tr_sim_0057",
+      "start_time": "2026-10-06 06:31:40",
+      "tags": [
+        "simulated",
+        "hallucination"
+      ]
+    },
+    {
+      "_id": "tr_sim_0064",
+      "start_time": "2026-10-06 07:21:30.909000",
+      "tags": [
+        "simulated",
+        "hallucination"
+      ]
+    },
+    {
+      "_id": "tr_sim_0074",
+      "start_time": "2026-10-06 08:32:43.636000",
+      "tags": [
+        "simulated",
+        "hallucination"
+      ]
+    },
+    {
+      "_id": "tr_sim_0128",
+      "start_time": "2026-10-06 14:57:16.363000",
+      "tags": [
+        "simulated",
+        "hallucination"
+      ]
+    },
+    {
+      "_id": "tr_sim_0191",
+      "start_time": "2026-10-06 22:25:54.545000",
+      "tags": [
+        "simulated",
+        "hallucination"
+      ]
+    }
+  ]
+}

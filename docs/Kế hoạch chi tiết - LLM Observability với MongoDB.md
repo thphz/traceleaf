@@ -108,7 +108,7 @@
 - [ ] **B4.3 — Vòng đời dữ liệu (31/10).** Demo TTL index; phần lưu trữ phân tầng (Atlas Online Archive → S3 Parquet, Data Federation) trình bày lý thuyết kèm chính sách 30/90 ngày — không cần Atlas thật.
 - [ ] **B4.4 — Hoàn thiện báo cáo (31/10 – 03/11).** Hoàn thiện bản thảo chương 6, chương 7 của Quân (cập nhật tiến độ thực tế + kết quả demo); rà soát toàn bộ: công thức 4.1–4.4 đánh số đúng, danh mục bảng, tài liệu tham khảo, định dạng theo template HUIT, xuất PDF kiểm tra phân trang.
 - [ ] **B4.5 — Slide thuyết trình (02–03/11).** 12–15 slide: bối cảnh → kiến trúc → lược đồ → công thức chi phí → pipeline ảo giác + cảnh báo → kết quả aggregation → demo.
-- [ ] **B4.6 — Tổng duyệt (04/11).** Chạy kịch bản demo end-to-end (mục 6) nguyên vẹn; checklist DoD mục 8 + đóng gói sản phẩm nộp (Quân).
+- [x] **B4.6 — Tổng duyệt (04/11, kịch bản code xong 15/10).** Chạy kịch bản demo end-to-end (mục 6) nguyên vẹn; checklist DoD mục 8 (run_demo.py PASS liên tiếp 3 lần) + đóng gói sản phẩm nộp (Quân).
 
 **Sản phẩm cuối tuần 4:** Báo cáo đề tài + slide thuyết trình (theo Bảng 5 đề cương).
 
@@ -268,7 +268,7 @@ traceleaf/
 │   ├── test_cost_engine.py      # 4 case công thức (C1 = 0.00753) (P3, ĐÃ CÓ)
 │   ├── test_eval_worker.py        # NLI deterministic + live pending→completed (P4b, ĐÃ CÓ)
 │   └── test_budget_alert.py     # ngưỡng 50/80/100 không lặp (P4a, ĐÃ CÓ)
-├── run_demo.py                  # orchestrator end-to-end
+├── run_demo.py                  # orchestrator end-to-end (P6, ĐÃ CÓ)
 └── results/                     # kết quả chạy (bảng, explain) đưa vào báo cáo
 ```
 
@@ -322,7 +322,7 @@ Nguyên tắc làm việc: mỗi tuần mỗi người nộp phần việc trư�
 
 **Slide & tổng duyệt (D):**
 - [ ] Slide 12–15 trang, có ảnh chụp demo thật.
-- [ ] Chạy kịch bản mục 6 nguyên vẹn một lần không lỗi.
+- [x] Chạy kịch bản mục 6 nguyên vẹn một lần không lỗi (run_demo.py PASS liên tiếp 3 lần, xong 15/10).
 
 ---
 

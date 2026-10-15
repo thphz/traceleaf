@@ -1,0 +1,57 @@
+{
+  "step": 3,
+  "processed_spans": 0,
+  "top_5_traces": [
+    {
+      "_id": "tr_sim_0179",
+      "workspace_id": "ws_banking",
+      "duration_ms": 116000,
+      "total_cost_usd": 0.3645,
+      "tags": [
+        "simulated",
+        "agent_loop"
+      ]
+    },
+    {
+      "_id": "tr_sim_0022",
+      "workspace_id": "ws_banking",
+      "duration_ms": 7764,
+      "total_cost_usd": 0.03821,
+      "tags": [
+        "simulated",
+        "normal"
+      ]
+    },
+    {
+      "_id": "tr_sim_0032",
+      "workspace_id": "ws_banking",
+      "duration_ms": 7756,
+      "total_cost_usd": 0.03679,
+      "tags": [
+        "simulated",
+        "normal"
+      ]
+    },
+    {
+      "_id": "tr_sim_0048",
+      "workspace_id": "ws_banking",
+      "duration_ms": 7837,
+      "total_cost_usd": 0.03612,
+      "tags": [
+        "simulated",
+        "normal"
+      ]
+    },
+    {
+      "_id": "tr_sim_0026",
+      "workspace_id": "ws_banking",
+      "duration_ms": 7774,
+      "total_cost_usd": 0.03406,
+      "tags": [
+        "simulated",
+        "normal"
+      ]
+    }
+  ],
+  "invariant_sum_span_equals_trace": true
+}

@@ -103,7 +103,7 @@ traceleaf/
 │   ├── test_cost_engine.py      (Phase 3, ĐÃ CÓ)
 │   ├── test_eval_worker.py      (Phase 4b, ĐÃ CÓ)
 │   └── test_budget_alert.py     (Phase 4, ĐÃ CÓ)
-├── run_demo.py                  # orchestrator end-to-end (Phase 6)
+├── run_demo.py                  # orchestrator end-to-end (Phase 6, ĐÃ CÓ)
 └── results/                     # kết quả chạy phục vụ báo cáo (Phase 5–6)
 ```
 
@@ -440,7 +440,7 @@ Ràng buộc bắt buộc tại các "mối nối":
 - [x] **P4a** — budget 3 tầng + circuit breaker + test (W3, xong 13/10)
 - [x] **P4b** — eval worker change streams + fallback polling (W3, xong 15/10: pass 9/9 trên MongoDB thật)
 - [x] **P5** — indexes + $percentile + bằng chứng explain (W4, xong 15/10: explain before/after chứng minh totalDocsExamined giảm rõ, kết quả lưu results/*.sample.json)
-- [ ] **P6** — run_demo + README + tổng duyệt 3 lần PASS (W4)
+- [x] **P6** — run_demo + README + tổng duyệt 3 lần PASS (W4, xong 15/10: 10 bước demo chạy trọn vẹn, checklist bước 9 PASS liên tiếp 3 lần)
 
 ---
 

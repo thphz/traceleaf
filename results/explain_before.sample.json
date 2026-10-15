@@ -1,30 +1,64 @@
 {
-  "generated_at": "2026-10-15T02:30:06.838619+00:00",
-  "note": "ExecutionStats truoc khi tao 5 chi muc cua P5 (COLLSCAN)",
-  "query_traces_by_workspace": {
-    "filter": {
-      "workspace_id": "ws_opencode",
-      "start_time": ">= 2026-10-01"
-    },
-    "sort": {
-      "start_time": -1
-    },
-    "nReturned": 1,
-    "totalDocsExamined": 2,
+  "executionStats": {
+    "executionSuccess": true,
+    "nReturned": 200,
     "executionTimeMillis": 0,
-    "stage": "SORT"
-  },
-  "query_spans_hallucination": {
-    "filter": {
-      "evaluations.hallucination.flag": true,
-      "start_time": ">= 2026-10-01"
+    "totalKeysExamined": 0,
+    "totalDocsExamined": 201,
+    "executionStages": {
+      "isCached": false,
+      "stage": "SORT",
+      "nReturned": 200,
+      "executionTimeMillisEstimate": 0,
+      "works": 403,
+      "advanced": 200,
+      "needTime": 202,
+      "needYield": 0,
+      "saveState": 0,
+      "restoreState": 0,
+      "isEOF": 1,
+      "sortPattern": {
+        "start_time": -1
+      },
+      "memLimit": 104857600,
+      "type": "simple",
+      "totalDataSizeSorted": 108869,
+      "usedDisk": false,
+      "spills": 0,
+      "spilledRecords": 0,
+      "spilledBytes": 0,
+      "spilledDataStorageSize": 0,
+      "peakTrackedMemBytes": 108869,
+      "inputStage": {
+        "stage": "COLLSCAN",
+        "filter": {
+          "$and": [
+            {
+              "workspace_id": {
+                "$eq": "ws_banking"
+              }
+            },
+            {
+              "start_time": {
+                "$gte": "2026-10-01 00:00:00"
+              }
+            }
+          ]
+        },
+        "nReturned": 200,
+        "executionTimeMillisEstimate": 0,
+        "works": 202,
+        "advanced": 200,
+        "needTime": 1,
+        "needYield": 0,
+        "saveState": 0,
+        "restoreState": 0,
+        "isEOF": 1,
+        "nss": "traceleaf.traces",
+        "direction": "forward",
+        "docsExamined": 201
+      }
     },
-    "sort": {
-      "start_time": -1
-    },
-    "nReturned": 0,
-    "totalDocsExamined": 157,
-    "executionTimeMillis": 0,
-    "stage": "SORT"
+    "allPlansExecution": []
   }
 }

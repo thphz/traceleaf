@@ -1,0 +1,7 @@
+{
+  "step": 1,
+  "pricing_count": 3,
+  "budget_limit_usd": 5.0,
+  "initial_traces": 1,
+  "initial_spans": 2
+}

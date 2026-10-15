@@ -154,7 +154,7 @@ traceleaf/
 ├── AGENTS.md                    # quy tắc làm việc cho AI agent
 ├── LICENSE                      # MIT
 ├── assets/                      # logo TraceLeaf
-├── run_demo.py                  # orchestrator end-to-end (P6)
+├── run_demo.py                  # orchestrator end-to-end (P6, ĐÃ CÓ)
 ├── mongo/
 │   ├── 00_reset.js              # drop database (P1)
 │   ├── 01_collections.js        # createCollection + $jsonSchema (P1)
@@ -180,7 +180,7 @@ traceleaf/
 └── docs/                        # nghiên cứu, kế hoạch, đề cương
 ```
 
-> Trạng thái hiện tại (W2–W4): P1 xong; P2b xong (`opencode_collector.py`, OpenCode v2.0.26, `model_pricing.countDocuments() = 3`, live 155 spans tag `opencode`). P2 xong (`--traces 200` trên MongoDB thật: 803 spans, ca `agent_loop` đúng 60 span, deterministic). P4a xong (`src/budget_alert.py` + 7 tests B1–B7 pass trên MongoDB thật, 3 mốc cảnh báo không lặp, circuit breaker ngắt theo span count và burn rate, xong 13/10). P3 xong 15/10 (`src/cost_engine.py` + `tests/test_cost_engine.py`: pass 11/11 trên MongoDB thật, C1 = 0.00753; hook `charge()` đã nối P4a; `ws_test_p3` sạch, `ws_banking` nguyên vẹn). P4b xong 15/10 (`src/eval_worker.py` + `tests/test_eval_worker.py`: pass 9/9 trên MongoDB thật, span `pending→completed`, trace cha `has_hallucination:true`). P5 xong 15/10 (`mongo/02_indexes.js`, `pipelines/model_report.js`, `pipelines/trace_tree.js`, explain before/after chứng minh `totalDocsExamined` giảm rõ rệt, kết quả lưu `results/*.sample.json`). Module còn lại (P6) triển khai theo roadmap bên dưới.
+> Trạng thái hiện tại (W2–W4): Hoàn thành toàn bộ code P0–P6 (15/10/2026). P1 xong; P2b xong (`opencode_collector.py`, OpenCode v2.0.26, `model_pricing.countDocuments() = 3`, live 155 spans tag `opencode`). P2 xong (`--traces 200` trên MongoDB thật: 803 spans, ca `agent_loop` đúng 60 span, deterministic). P4a xong (`src/budget_alert.py` + 7 tests B1–B7 pass trên MongoDB thật, 3 mốc cảnh báo không lặp, circuit breaker ngắt theo span count và burn rate, xong 13/10). P3 xong 15/10 (`src/cost_engine.py` + `tests/test_cost_engine.py`: pass 11/11 trên MongoDB thật, C1 = 0.00753; hook `charge()` đã nối P4a; `ws_test_p3` sạch, `ws_banking` nguyên vẹn). P4b xong 15/10 (`src/eval_worker.py` + `tests/test_eval_worker.py`: pass 9/9 trên MongoDB thật, span `pending→completed`, trace cha `has_hallucination:true`). P5 xong 15/10 (`mongo/02_indexes.js`, `pipelines/model_report.js`, `pipelines/trace_tree.js`, explain before/after chứng minh `totalDocsExamined` giảm rõ rệt, kết quả lưu `results/*.sample.json`). P6 xong 15/10 (`run_demo.py` chạy trọn 10 bước, checklist bước 9 PASS liên tiếp 3 lần). Toàn bộ 33 unit/integration tests pass.
 
 
 **Vì sao tách `traces` / `spans`?** Một phiên agent dài có hàng trăm span — nhét chung sẽ chạm giới hạn **16MB BSON**.
@@ -354,7 +354,7 @@ P0 moi truong -> P1 schema+seed -> P2 simulator --> P3 cost engine --+
 | P4a Budget | W3 22-24/10 | Vinh | log đúng 3 mốc, không lặp (xong 13/10) |
 | P4b Eval worker | W3 | Phát | pending → completed trong < 2s |
 | P5 Index + pipeline | W4 | Quân | bảng P50/P95/P99 + explain (xong 15/10) |
-| P6 Demo + duyệt | W4 04/11 | Phát | PASS 3 lần liên tiếp |
+| P6 Demo + duyệt | W4 04/11 | Phát | PASS 3 lần liên tiếp (xong 15/10) |
 
 ---
 

@@ -1,0 +1,35 @@
+{
+  "step": 4,
+  "workspace_id": "ws_banking",
+  "current_spend_usd": 3.1223600000000022,
+  "budget_limit_usd": 5.0,
+  "triggered_levels": [
+    "CIRCUIT_BREAKER",
+    "WARN_50"
+  ],
+  "alerts_count": 2,
+  "no_duplicate_alerts": true,
+  "alerts": [
+    {
+      "_id": "6ad03ea6670261dbce078981",
+      "workspace_id": "ws_banking",
+      "level": "CIRCUIT_BREAKER",
+      "ratio": 0.4974,
+      "spend_usd": 2.48708,
+      "limit_usd": 5.0,
+      "reason": "span_count_exceeded",
+      "message": "[CIRCUIT BREAKER] ws_banking tripped: span_count_exceeded",
+      "at": "2026-10-15 02:47:02.117000"
+    },
+    {
+      "_id": "6ad03ea6670261dbce078982",
+      "workspace_id": "ws_banking",
+      "level": "WARN_50",
+      "ratio": 0.5005,
+      "spend_usd": 2.50242,
+      "limit_usd": 5.0,
+      "message": "[ALERT 50%] ws_banking spend 2.50/5.00 USD (50.0%)",
+      "at": "2026-10-15 02:47:02.165000"
+    }
+  ]
+}

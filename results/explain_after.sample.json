@@ -1,32 +1,67 @@
 {
-  "generated_at": "2026-10-15T02:30:07.418202+00:00",
-  "note": "ExecutionStats sau khi tao 5 chi muc cua P5 (IXSCAN)",
-  "query_traces_by_workspace": {
-    "filter": {
-      "workspace_id": "ws_opencode",
-      "start_time": ">= 2026-10-01"
-    },
-    "sort": {
-      "start_time": -1
-    },
-    "nReturned": 1,
-    "totalDocsExamined": 1,
+  "executionStats": {
+    "executionSuccess": true,
+    "nReturned": 200,
     "executionTimeMillis": 0,
-    "stage": "FETCH",
-    "docsExaminedReduction": 1
-  },
-  "query_spans_hallucination": {
-    "filter": {
-      "evaluations.hallucination.flag": true,
-      "start_time": ">= 2026-10-01"
+    "totalKeysExamined": 200,
+    "totalDocsExamined": 200,
+    "executionStages": {
+      "isCached": false,
+      "stage": "FETCH",
+      "nReturned": 200,
+      "executionTimeMillisEstimate": 0,
+      "works": 201,
+      "advanced": 200,
+      "needTime": 0,
+      "needYield": 0,
+      "saveState": 0,
+      "restoreState": 0,
+      "isEOF": 1,
+      "nss": "traceleaf.traces",
+      "docsExamined": 200,
+      "alreadyHasObj": 0,
+      "inputStage": {
+        "stage": "IXSCAN",
+        "nReturned": 200,
+        "executionTimeMillisEstimate": 0,
+        "works": 201,
+        "advanced": 200,
+        "needTime": 0,
+        "needYield": 0,
+        "saveState": 0,
+        "restoreState": 0,
+        "isEOF": 1,
+        "nss": "traceleaf.traces",
+        "keyPattern": {
+          "workspace_id": 1,
+          "start_time": -1
+        },
+        "indexName": "idx_traces_workspace_start_desc",
+        "isMultiKey": false,
+        "multiKeyPaths": {
+          "workspace_id": [],
+          "start_time": []
+        },
+        "isUnique": false,
+        "isSparse": false,
+        "isPartial": false,
+        "indexVersion": 2,
+        "direction": "forward",
+        "indexBounds": {
+          "workspace_id": [
+            "[\"ws_banking\", \"ws_banking\"]"
+          ],
+          "start_time": [
+            "[new Date(9223372036854775807), new Date(1790812800000)]"
+          ]
+        },
+        "keysExamined": 200,
+        "seeks": 1,
+        "dupsTested": 0,
+        "dupsDropped": 0,
+        "peakTrackedMemBytes": 0
+      }
     },
-    "sort": {
-      "start_time": -1
-    },
-    "nReturned": 0,
-    "totalDocsExamined": 0,
-    "executionTimeMillis": 0,
-    "stage": "FETCH",
-    "docsExaminedReduction": 157
+    "allPlansExecution": []
   }
 }

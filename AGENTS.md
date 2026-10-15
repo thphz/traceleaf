@@ -43,7 +43,7 @@ mongosh "$MONGO_URI" mongo/00_reset.js     # reset DB (thứ tự: 00 → 01 →
 
 ## 4. Trạng thái repo (agent xong phase nào cập nhật mục này)
 
-*Lần cuối cập nhật: 15/10/2026 (P5 nghiệm thu + audit docs đồng bộ)*
+*Lần cuối cập nhật: 15/10/2026 (P6 nghiệm thu toan bo chuoi demo + audit docs dong bo)*
 
 - ✅ **P0 hoàn thành** — `src/config.py`, `.env`, `.env.example`, khung thư mục.
 - ✅ **P1 hoàn thành (12/10)** — `mongo/00_reset.js`, `01_collections.js` (4 collections + validator strict), `03_seed.js` (giá 2 kỳ + budget 5 USD + trace banking tĩnh); nghiệm thu: pricing = 2, negative test validator 6/6, chạy lại 2 lần không nhân đôi.
@@ -53,7 +53,7 @@ mongosh "$MONGO_URI" mongo/00_reset.js     # reset DB (thứ tự: 00 → 01 →
 - ✅ **P3 hoàn thành (15/10)** — `src/cost_engine.py` (lookup pricing theo cửa sổ thời gian + công thức 4.1–4.4 + `apply_span`/`recompute_trace`/CLI) + `tests/test_cost_engine.py`; nghiệm thu trên MongoDB thật: pass 11/11 (C1 = 0.00753, C3 Q2 > Q3, idempotent, hook `charge()`), dọn sạch workspace `ws_test_p3` (0 leftovers), `ws_banking` nguyên vẹn.
 - ✅ **P4b hoàn thành (15/10)** — `src/eval_worker.py` (Change Streams + fallback polling 500ms + NLI mock deterministic + judge mẫu 10%) + `tests/test_eval_worker.py`; nghiệm thu trên MongoDB thật: pass 9/9 (5 unit + 4 integration), live span `pending → completed`, `flag: true` → trace cha `has_hallucination: true`, dọn sạch workspace `ws_test_p4b` (0 leftovers), `ws_banking` nguyên vẹn.
 - ✅ **P5 hoàn thành (15/10)** — `mongo/02_indexes.js` (5 chỉ mục: traces compound, spans trace_id, 2 partial, TTL 14 ngày), `pipelines/model_report.js` (aggregation $percentile approximate t-digest P50/P95/P99 duration + TTFT theo model), `pipelines/trace_tree.js` (tái lập cây trace + ước lượng depth); nghiệm thu: explain before/after chứng minh `totalDocsExamined` giảm rõ rệt (traces 2 → 1; spans 157 → 0, stage SORT → FETCH), kết quả mẫu lưu `results/explain_before.sample.json`, `explain_after.sample.json`, `model_report.sample.json`.
-- ⬜ P6 chưa code (`run_demo.py`).
+- ✅ **P6 hoàn thành (15/10)** — `run_demo.py` (orchestrator 10 buoc end-to-end, ho tro `--step N`, in bang checklist tong ket buoc 9, luu results/*.sample.json); nghiem thu tren MongoDB that: chay tron 10 buoc khong loi, tat ca 10 tieu chi buoc 9 PASS lien tiep 3 lan chay (deterministic voi seed 42), invariant Σ span cost = trace total (< 1e-6), circuit breaker dung 10 spans CIRCUIT_OPEN, 0 workspace test rac.
 - Docs đã audit 07/10/2026; tồn đọng duy nhất còn lại: đề cương docx/pdf mục 7.1 ghi "sáu tuần, 13/10–23/11/2026" — user sửa tay trước khi nộp (xem ghi chú cuối §10 Kế hoạch chi tiết).
 
 ## 5. Nguyên tắc bất di bất dịch (vi phạm một điều là phá demo)
