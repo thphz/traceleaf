@@ -96,8 +96,8 @@ traceleaf/
 │   ├── opencode_collector.py    # thu session thật từ OpenCode server (Phase 2b)
 │   ├── cost_engine.py           # công thức 4.1–4.4 (Phase 3)
 │   ├── budget_alert.py          # 3 tầng cảnh báo + circuit breaker (Phase 4)
-│   └── eval_worker.py           # worker NLI/judge bất đồng bộ (Phase 4)
-│   ├── dashboard.py             # dashboard Flask + SSE realtime (Phase 7, ĐÃ CÓ)
+│   ├── eval_worker.py           # worker NLI/judge bất đồng bộ (Phase 4)
+│   └── dashboard.py             # dashboard Flask + SSE realtime (Phase 7, ĐÃ CÓ)
 ├── pipelines/
 │   ├── model_report.js          # $percentile theo mô hình (Phase 5, ĐÃ CÓ)
 │   └── trace_tree.js            # tái lập cây trace (Phase 5, ĐÃ CÓ)
@@ -107,7 +107,7 @@ traceleaf/
 │   ├── dashboard.css            # style ops-console Light-first + dark mode (Phase 7)
 │   └── dashboard.js             # fetch JSON + SSE realtime + router hash (Phase 7)
 ├── tests/
-│   ├── test_opencode_collector.py  # 6 case mapping + idempotency + cursor (Phase 2b, ĐÃ CÓ)
+│   ├── test_opencode_collector.py  # 7 case mapping + idempotency + cursor + re-ingest (Phase 2b, ĐÃ CÓ)
 │   ├── fixtures/                   # snapshot API v2 thật session + messages (Phase 2b, ĐÃ CÓ)
 │   ├── test_cost_engine.py      (Phase 3, ĐÃ CÓ)
 │   ├── test_eval_worker.py      (Phase 4b, ĐÃ CÓ)
@@ -390,7 +390,7 @@ def watch(base_url: str, interval_s: int = 10) -> None:   # vòng poll cho demo 
 Quy tắc ánh xạ (tên trường theo API v2 thật, đã đối chiếu v2.0.26 — xem 2.4):
 
 - **1 session OpenCode = 1 trace:** `conversation_id = session.id`, `workspace_id = "ws_opencode"`, `project_id` = thư mục làm việc, `tags: ["opencode", "production"]`, `start/end_time` từ span đầu/cuối; `has_error = true` nếu có span TOOL lỗi.
-- **1 message assistant = 1 span LLM** (`operation_name: "chat"`): `model_config.request/response_model` = `model.id` của message; `usage` map từ tokens phẳng của message (`input/output/reasoning` + `cache.read → cache_read_tokens`, `cache.write → cache_write_tokens`). **Lưu ý semantics:** OpenCode báo `input` **không** gồm `cache.read` (khác convention OTel) → collector ghi `input_tokens = input + cache.read` để giữ đúng tổng token tính phí khi đối chiếu cost, đồng thời vẫn thỏa bất biến `cache_read ≤ input_tokens` (§6). `io.input.messages` = text của lượt user ngay trước; `io.output.content` = text part phản hồi.
+- **1 message assistant = 1 span LLM** (`operation_name: "chat"`): `model_config.request/response_model` = `model.id` của message; `usage` map từ tokens phẳng của message (`input/output/reasoning` + `cache.read → cache_read_tokens`, `cache.write → cache_write_tokens`). **Lưu ý semantics:** OpenCode báo `input` **không** gồm `cache.read` (khác convention OTel) → collector ghi `input_tokens = input + cache.read` để giữ đúng tổng token tính phí khi đối chiếu cost, đồng thời vẫn thỏa bất biến `cache_read ≤ input_tokens` (§6). `io.input.messages` = text của lượt user hiện hành kèm tóm tắt các bước gọi tool trước đó trong cùng lượt; `io.output.content` = text part phản hồi.
 - **1 tool part trong `content[]` = 1 span TOOL** (`operation_name: "execute_tool"`): `name` = tên tool, `io.input/output` = state input/output của tool, `parent_span_id` = span LLM sinh ra nó, `status.code: "ERROR"` nếu `state.status == "error"`.
 - **Đối chiếu chi phí (điểm nhấn báo cáo):** OpenCode tự tính cost từng message → lưu vào `io.metadata.opencode_reported_cost`; sau khi `cost_engine` chạy, so sánh và log chênh lệch — chứng minh công thức 4.1–4.4 đúng trên dữ liệu thật (chênh lệch chỉ đến từ bảng giá, nêu rõ trong báo cáo). Yêu cầu: seed thêm dòng `model_pricing` cho model mà OpenCode đang dùng.
 - Span ghi với `evaluations.status: "pending"` → eval_worker (5.6.3) pickup và chấm **nội dung thật** qua change streams như thường lệ.
@@ -441,12 +441,12 @@ Ràng buộc bắt buộc tại các "mối nối":
 - [x] **P1** — 4 collections + validator + seed giá/budget/trace tĩnh (W2, xong 12/10)
 - [x] **P2** — simulator 200 traces + 4 ca đặc biệt (W2) — xong 12/10
 - [x] **P2b** — collector OpenCode ingest 1 session thật (W2, xong 12/10, OpenCode v2.0.26)
-- [x] **P3** — cost engine + 4 unit test (trong đó case 0.00753) (W2, xong 15/10: pass 11/11 trên MongoDB thật)
-- [x] **P4a** — budget 3 tầng + circuit breaker + semantic loop Jev-1.14 + test (W3, xong 13/10-15/10: pass 8/8 test B1-B8)
-- [x] **P4b** — eval worker change streams + fallback polling + TypeSafe Jev-1.14 (W3, xong 15/10: pass 10/10 trên MongoDB thật)
+- [x] **P3** — cost engine + 4 unit test (trong đó case 0.00753) (W2, xong 15/10: pass 19/19 trên MongoDB thật)
+- [x] **P4a** — budget 3 tầng + circuit breaker + semantic loop Jev-1.14 + test (W3, xong 13/10-15/10: pass 10/10 test)
+- [x] **P4b** — eval worker change streams + fallback polling + TypeSafe Jev-1.14 (W3, xong 15/10: pass 15/15 trên MongoDB thật)
 - [x] **P5** — indexes + $percentile + bằng chứng explain (W4, xong 15/10: explain before/after chứng minh totalDocsExamined giảm rõ, kết quả lưu results/*.sample.json)
 - [x] **P6** — run_demo + README + tổng duyệt 3 lần PASS (W4, xong 15/10: 10 bước demo chạy trọn vẹn, checklist bước 9 PASS liên tiếp 3 lần)
-- [x] **P7** — dashboard Flask + SSE realtime 7 trang + module NoSQL (ngoài đề cương, xong 15/10: Explain Plan COLLSCAN vs IXSCAN, WiredTiger stats, sandbox $jsonSchema bắt lỗi 121, Oplog Change Streams, $graphLookup cây trace; full suite 55/55 tests pass)
+- [x] **P7** — dashboard Flask + SSE realtime 7 trang + module NoSQL (ngoài đề cương, xong 15/10: Explain Plan COLLSCAN vs IXSCAN, WiredTiger stats, sandbox $jsonSchema bắt lỗi 121, Oplog Change Streams, $graphLookup cây trace; full suite 76/76 tests pass)
 
 ---
 

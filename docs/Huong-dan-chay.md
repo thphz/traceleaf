@@ -42,7 +42,7 @@ Nếu có mongosh, tương đương: `00_reset.js` → `01_collections.js` → `
 ```powershell
 .venv\Scripts\python run_demo.py            # trọn 10 bước, ~1 phút, checklist bước 9 phải ALL PASS
 .venv\Scripts\python run_demo.py --step 3   # chạy riêng 1 bước để debug
-.venv\Scripts\python -m pytest tests/ -q    # 55 tests (tự skip phần DB nếu Mongo chưa chạy)
+.venv\Scripts\python -m pytest tests/ -q    # 76 tests (tự skip phần DB nếu Mongo chưa chạy)
 ```
 
 Kết quả mẫu mỗi bước lưu ở `results/*.sample.json` (chỉ file `*.sample.json` mới được commit).
