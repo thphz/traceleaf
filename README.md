@@ -13,7 +13,7 @@
 [![pymongo](https://img.shields.io/badge/pymongo-4.x-4BA758)](https://pymongo.readthedocs.io/)
 [![OTel GenAI](https://img.shields.io/badge/OTel-GenAI-blueviolet)](https://opentelemetry.io/)
 [![OpenInference](https://img.shields.io/badge/OpenInference-compatible-orange)](https://github.com/Arize-ai/openinference)
-[![Status](https://img.shields.io/badge/Status-Week%201%20%E2%80%A2%20In%20Progress-yellow)](./docs/)
+[![Status](https://img.shields.io/badge/Status-P0--P7%20completed-green)](./docs/)
 [![License](https://img.shields.io/badge/License-MIT-green)](./LICENSE)
 
 📚 Đồ án môn học — *Nghiên cứu kiến trúc nền tảng LLM Observability và quản trị chi phí dựa trên MongoDB* (HUIT, 08/10 – 04/11/2026).
@@ -89,14 +89,14 @@ flowchart LR
     PIPE --> DEMO["run_demo.py"]
 ```
 
-**Luồng sự kiện (event-driven):** các module giao tiếp **qua MongoDB, không import chéo** nhau.
+**Luồng sự kiện:** các module trao đổi qua MongoDB; `cost_engine` gọi `budget_alert` để cập nhật chi phí và cảnh báo trong cùng transaction.
 
 ```text
 simulator --(insert span, status=pending)--> db.spans
 opencode_collector --(insert span that, tag=opencode)--> db.spans
-db.spans --(change stream: insert)--> eval_worker --($set completed/flag)--> db.spans
-cost_engine: doc span -> $set cost_usd -> $inc trace -> budget_alert.charge()
-budget_alert: $inc current_spend_usd -> alerts insert -> circuit_breaker_open
+db.spans --(change stream + quet pending, claim nguyen tu)--> eval_worker --> completed/flag
+cost_engine: doc usage + model + time -> transaction [span + trace + budget + alerts]
+thieu bang gia: span giu cost_usd=null, bo sung gia roi chay lai
 ```
 
 ---
@@ -143,6 +143,8 @@ C_span ~ 0.00753 USD  (unit test assert +-1e-5)
 
 Làm tròn **5 chữ số thập phân**, dung sai đối chiếu trace `1e-6`.
 
+Tính phí cần MongoDB replica set hoặc mongos: span, tổng trace, ngân sách và cảnh báo được ghi trong cùng transaction. Span đã có `cost_usd` từ phiên bản cũ được coi là đã tính; nếu dữ liệu cũ từng ghi dở, cần đối chiếu và phục hồi thủ công.
+
 ---
 
 ## 📁 Cấu trúc repo
@@ -150,12 +152,14 @@ Làm tròn **5 chữ số thập phân**, dung sai đối chiếu trace `1e-6`.
 ```text
 traceleaf/
 ├── README.md                    # <-- bạn đang đọc
+├── requirements.txt             # phiên bản phụ thuộc trực tiếp
 ├── .env.example                 # MONGO_URI, DB_NAME, RANDOM_SEED, ...
 ├── .gitignore
 ├── AGENTS.md                    # quy tắc làm việc cho AI agent
 ├── LICENSE                      # MIT
 ├── assets/                      # logo TraceLeaf
 ├── run_demo.py                  # orchestrator end-to-end (P6, ĐÃ CÓ)
+├── run_dashboard.py             # launcher dashboard và OpenCode
 ├── mongo/
 │   ├── 00_reset.js              # drop database (P1)
 │   ├── 01_collections.js        # createCollection + $jsonSchema (P1)
@@ -184,6 +188,8 @@ traceleaf/
 │   ├── test_cost_engine.py      # 4 case (P3)
 │   ├── test_eval_worker.py      # NLI deterministic + live Jev-1.14 (P4b, ĐÃ CÓ)
 │   ├── test_dashboard.py        # API + SSE + NoSQL engine stats/explain (P7, ĐÃ CÓ)
+│   ├── test_dashboard_regressions.py # retry ingest và sandbox
+│   ├── test_run_dashboard.py    # timeout và dừng tiến trình
 │   └── test_budget_alert.py     # ngưỡng 50/80/100 + breaker + semantic loop Jev (P4a, ĐÃ CÓ)
 ├── results/                     # kết quả chạy phục vụ báo cáo (P5-P6)
 └── docs/                        # nghiên cứu, kế hoạch, đề cương
@@ -202,7 +208,7 @@ traceleaf/
 |---|---|---|
 | MongoDB Community Server | **>= 7.0** (cần `$percentile`) | Khuyến nghị 8.x, chạy service local |
 | mongosh | bản mới | chạy script init/seed |
-| Python | **3.12** | `pip install pymongo python-dotenv pytest flask flask` |
+| Python | **3.12** | `pip install -r requirements.txt` |
 | OpenCode (tùy chọn, P2b) | v2.0.26 (pin) | agent coding OSS = nguồn telemetry thật |
 
 > BẮT BUỘC: **single-node replica set** — Change Streams (eval worker) KHÔNG chạy trên standalone.
@@ -232,7 +238,7 @@ mongosh --quiet --eval "db.hello().isWritablePrimary"  # phải trả true
 ```bash
 cd /d/TraceLeaf
 python -m venv .venv && source .venv/Scripts/activate
-pip install pymongo python-dotenv pytest flask
+pip install -r requirements.txt
 
 cp .env.example .env
 python -c "from src.config import MONGO_URI; print(MONGO_URI)"
@@ -261,7 +267,7 @@ python run_demo.py --step 3   # chạy riêng bước 3 để debug
 | 1 | `reset` + `init` + `seed` | 4 collections + 3 dòng giá + budget 5 USD |
 | 2 | Worker + `simulator.generate(200)` | ~600-900 spans; ca loop đúng 60 span |
 | 3 | `cost_engine` duyệt span | In 5 trace đắt nhất; SUM span = trace total |
-| 4 | Budget timeline 50/80/100 | 3 alerts, mỗi mốc đúng 1 lần |
+| 4 | Budget timeline 50/80/100 | Các mốc đã đạt được cảnh báo đúng một lần; demo mặc định chạm 50% |
 | 5 | Circuit breaker | Trace `agent_loop` bị chặn (~span #51) |
 | 6 | Worker | Span `pending -> completed`; trace có `has_hallucination` |
 | 7 | Aggregation | Bảng P50/P95/P99 + cost theo model |
@@ -321,9 +327,9 @@ python run_demo.py
 | Integration | `reset->seed->generate(50)->cost->alerts->worker`; collector 1 session thật | Không exception |
 | E2E | `run_demo.py` toàn bộ | PASS 3 lần liên tiếp |
 
-**Invariant tự động:** SUM cost span = `total_cost_usd` (+-1e-6) · alerts = 3 + breaker · span `pending <= 5s -> completed` · có span `CIRCUIT_OPEN` khi chạy ca loop.
+**Checklist tự động:** validator strict, cấu hình 5 index và `$percentile` · mọi span được tính phí và SUM cost span = `total_cost_usd` (+-1e-6) · alert đúng các ngưỡng đã đạt, không lặp · không còn span `pending`/`processing` · agent loop có 50 span OK và 10 span `CIRCUIT_OPEN`.
 
-> Ngưỡng eval worker: nghiệm thu tay (P4b) **< 2s** kể từ khi span `pending` xuất hiện đến khi `completed`; bất biến tự động của `run_demo` (bước 9) nới **≤ 5s** để chịu jitter.
+Ba ngưỡng 50/80/100 được kiểm thử trên workspace tạm tại bước 9 và trong `tests/test_budget_alert.py`; ngân sách demo 5 USD không nhất thiết chạm đủ ba ngưỡng. Checklist không đo thời gian hoàn tất từng span.
 
 ---
 
@@ -335,7 +341,7 @@ db.spans.createIndex({ trace_id: 1, start_time: 1 });
 db.spans.createIndex({ "evaluations.hallucination.flag": 1, start_time: -1 },
   { partialFilterExpression: { "evaluations.hallucination.flag": true } });
 db.spans.createIndex({ "status.code": 1, start_time: -1 },
-  { partialFilterExpression: { "status.code": { $ne: "OK" } } });
+  { partialFilterExpression: { "status.code": { $in: ["ERROR", "CIRCUIT_OPEN"] } } });
 db.spans.createIndex({ created_at: 1 },
   { expireAfterSeconds: 1209600, partialFilterExpression: { tags: "staging" } });
 ```

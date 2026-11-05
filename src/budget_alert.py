@@ -32,7 +32,8 @@ def _level_name(t: float) -> str:
     return "HARD_100"
 
 
-def charge(workspace: str, amount_usd: float, *, trace_id: str | None = None) -> list[str]:
+def charge(workspace: str, amount_usd: float, *, trace_id: str | None = None,
+           _db=None, _session=None, _breaker_reason: str | None = None) -> list[str]:
     """Tru chi phi vao ngan sach workspace va kiem tra nguong canh bao.
 
     Args:
@@ -46,13 +47,15 @@ def charge(workspace: str, amount_usd: float, *, trace_id: str | None = None) ->
     if amount_usd < 0:
         raise ValueError(f"amount_usd khong duoc am, nhan {amount_usd}")
 
-    # Tang 1: Cap nhat nguyen tu current_spend_usd va lay doc sau cap nhat
-    doc = DB.budgets.find_one_and_update(
+    db = DB if _db is None else _db
+    doc = db.budgets.find_one_and_update(
         {"workspace_id": workspace},
         {"$inc": {"current_spend_usd": amount_usd}},
-        return_document=ReturnDocument.AFTER,
+        return_document=ReturnDocument.AFTER, session=_session,
     )
     if doc is None:
+        if _session is not None:
+            raise ValueError(f"Unknown workspace: {workspace}")
         print(f"[WARN] Unknown workspace: {workspace}")
         return []
 
@@ -67,9 +70,9 @@ def charge(workspace: str, amount_usd: float, *, trace_id: str | None = None) ->
         if ratio + 1e-9 >= t:
             level = _level_name(t)
             # Cap nhat co dieu kien de dam bao moi level chi duoc ban dung 1 lan
-            res = DB.budgets.update_one(
+            res = db.budgets.update_one(
                 {"workspace_id": workspace, "triggered": {"$ne": level}},
-                {"$push": {"triggered": level}},
+                {"$push": {"triggered": level}}, session=_session,
             )
             if res.modified_count == 1:
                 fired_levels.append(level)
@@ -84,23 +87,28 @@ def charge(workspace: str, amount_usd: float, *, trace_id: str | None = None) ->
                     "message": msg,
                     "at": datetime.now(timezone.utc),  # Runtime metadata, loai khoi kiem tra tinh tat dinh
                 }
-                DB.alerts.insert_one(alert_doc)
-                print(msg)
+                db.alerts.insert_one(alert_doc, session=_session)
+                if _session is None:
+                    print(msg)
 
-    # Tang 3 (Circuit Breaker theo so span va Early Semantic Loop): kiem tra trace hien tai
-    if trace_id is not None:
-        ok_spans = DB.spans.count_documents({
-            "trace_id": trace_id,
-            "status.code": {"$ne": "CIRCUIT_OPEN"},
-        })
-        if ok_spans >= config.CIRCUIT_BREAKER_MAX_SPANS:
-            trip(workspace, "span_count_exceeded")
-        elif ok_spans >= 10:
-            # TypeSafe Jev-1.14 Primitive Choice: Early Circuit Breaker khi phat hien loop vo han
-            if check_semantic_loop_with_jev(trace_id):
-                trip(workspace, "semantic_loop_detected")
-
+    reason = _breaker_reason
+    if _session is None and trace_id is not None:
+        reason = breaker_reason(trace_id)
+    if reason:
+        trip(workspace, reason, _db=db, _session=_session)
     return fired_levels
+
+
+def breaker_reason(trace_id: str) -> str | None:
+    """Evaluate the external semantic service outside transaction retries."""
+    ok_spans = DB.spans.count_documents({
+        "trace_id": trace_id, "status.code": {"$ne": "CIRCUIT_OPEN"},
+    })
+    if ok_spans >= config.CIRCUIT_BREAKER_MAX_SPANS:
+        return "span_count_exceeded"
+    if ok_spans >= 10 and check_semantic_loop_with_jev(trace_id):
+        return "semantic_loop_detected"
+    return None
 
 
 def check_semantic_loop_with_jev(trace_id: str) -> bool:
@@ -118,13 +126,13 @@ def check_semantic_loop_with_jev(trace_id: str) -> bool:
 
     spans = list(
         DB.spans.find({"trace_id": trace_id}, {"operation_name": 1, "name": 1, "status": 1})
-        .sort("start_time", 1)
+        .sort([("start_time", -1), ("_id", -1)])
         .limit(20)
     )
     if len(spans) < 10:
         return False
 
-    names = [s.get("operation_name") or s.get("name") or "op" for s in spans]
+    names = [s.get("operation_name") or s.get("name") or "op" for s in reversed(spans)]
     summary = " -> ".join(names[-12:])
 
     req_body = {
@@ -170,15 +178,16 @@ def is_open(workspace: str) -> bool:
     return bool(doc.get("circuit_breaker_open", False))
 
 
-def trip(workspace: str, reason: str) -> None:
+def trip(workspace: str, reason: str, *, _db=None, _session=None) -> None:
     """Kich hoat circuit breaker cho workspace, ghi alert va log."""
-    budget_doc = DB.budgets.find_one_and_update(
+    db = DB if _db is None else _db
+    budget_doc = db.budgets.find_one_and_update(
         {"workspace_id": workspace, "circuit_breaker_open": {"$ne": True}},
         {
             "$set": {"circuit_breaker_open": True},
             "$push": {"triggered": "CIRCUIT_BREAKER"},
         },
-        return_document=ReturnDocument.AFTER,
+        return_document=ReturnDocument.AFTER, session=_session,
     )
     if budget_doc is not None:
         msg = f"[CIRCUIT BREAKER] {workspace} tripped: {reason}"
@@ -196,8 +205,9 @@ def trip(workspace: str, reason: str) -> None:
             "message": msg,
             "at": datetime.now(timezone.utc),  # Runtime metadata, loai khoi kiem tra tinh tat dinh
         }
-        DB.alerts.insert_one(alert_doc)
-        print(msg)
+        db.alerts.insert_one(alert_doc, session=_session)
+        if _session is None:
+            print(msg)
 
 
 

@@ -211,7 +211,7 @@ db.spans.createIndex(                                                // partial:
   { partialFilterExpression: { "evaluations.hallucination.flag": true } });
 db.spans.createIndex(                                                // partial: chỉ span lỗi
   { "status.code": 1, start_time: -1 },
-  { partialFilterExpression: { "status.code": { $ne: "OK" } } });
+  { partialFilterExpression: { "status.code": { $in: ["ERROR", "CIRCUIT_OPEN"] } } });
 db.spans.createIndex(                                                // TTL 14 ngày, chỉ staging
   { created_at: 1 },
   { expireAfterSeconds: 1209600, partialFilterExpression: { tags: "staging" } });
@@ -241,6 +241,9 @@ db.spans.createIndex(                                                // TTL 14 n
 ```
 traceleaf/
 ├── README.md                    # hướng dẫn chạy demo toàn bộ
+├── requirements.txt             # phiên bản phụ thuộc trực tiếp
+├── run_demo.py                  # orchestrator end-to-end
+├── run_dashboard.py             # launcher dashboard và OpenCode
 ├── .env.example                 # MONGO_URI, DB_NAME, RANDOM_SEED, ...
 ├── .gitignore
 ├── AGENTS.md                    # quy tắc làm việc AI agent
@@ -273,8 +276,9 @@ traceleaf/
 │   ├── test_cost_engine.py      # 4 case công thức (C1 = 0.00753) (P3, ĐÃ CÓ)
 │   ├── test_eval_worker.py        # NLI deterministic + live Jev-1.14 (P4b, ĐÃ CÓ)
 │   ├── test_dashboard.py          # API + SSE + NoSQL engine stats/explain (P7, ĐÃ CÓ)
+│   ├── test_dashboard_regressions.py
+│   ├── test_run_dashboard.py
 │   └── test_budget_alert.py     # ngưỡng 50/80/100 + breaker + semantic loop Jev (P4a, ĐÃ CÓ)
-├── run_demo.py                  # orchestrator end-to-end (P6, ĐÃ CÓ)
 └── results/                     # kết quả chạy (bảng, explain) đưa vào báo cáo
 ```
 
@@ -289,7 +293,7 @@ traceleaf/
    - **Ca ảo giác:** vài span nội dung mâu thuẫn ngữ cảnh → worker gắn `flag: true`, trace cha có `has_hallucination: true`.
    - **Ca biên giá (`pricing_boundary`):** 2 span giống hệt nhau đặt trước/sau `2026-10-01` (usage C1 cố định: input 2100 / cache_read 1536 / output 420) → chứng minh giá động Q2 > Q3.
 2b. **Nguồn thật (điểm nhấn):** giao 1 việc thật cho OpenCode (ví dụ `opencode run "..."` sửa lỗi nhỏ), collector ingest session → cây trace thật (span LLM + TOOL); chạy `cost_engine` và **đối chiếu chi phí tự tính với chi phí OpenCode tự báo** — chênh lệch chỉ đến từ bảng giá, nêu rõ trong báo cáo.
-3. Chạy `cost_engine` → `current_spend_usd` vượt 50% → 80% → 100%: 3 cảnh báo bắn đúng từng mốc, mỗi mốc 1 lần.
+3. Chạy `cost_engine` và kiểm tra các cảnh báo theo mức chi thực tế; kiểm chứng riêng 3 ngưỡng 50% → 80% → 100%, mỗi ngưỡng 1 lần trên workspace tạm tại bước 9. Ngân sách demo 5 USD không nhất thiết chạm đủ ba ngưỡng.
 4. `model_report.js`: bảng P50/P95/P99 latency + TTFT + chi phí theo mô hình (kết quả đưa thẳng vào chương 6).
 5. `explain()` trước/sau chỉ mục: số liệu so sánh cho báo cáo.
 

@@ -169,7 +169,7 @@ def test_db_explain_endpoint(client):
     assert "improvement" in d
 
 
-def test_db_validate_test_endpoint(client):
+def test_db_validate_test_endpoint(client, mongo_client):
     """Kiem tra /api/db/validate-test bat dung loi $jsonSchema strict 121 khi vi pham."""
     # 1. Invalid doc: thieu truong bat buoc operation_name
     invalid_doc = {
@@ -192,9 +192,17 @@ def test_db_validate_test_endpoint(client):
         "start_time": "2026-10-15T00:00:00Z",
         "status": {"code": "OK"},
     }
-    r_ok = client.post("/api/db/validate-test", json={"document": valid_doc})
-    assert r_ok.status_code == 200
-    assert r_ok.get_json()["valid"] is True
+    with mongo_client[config.DB_NAME].spans.watch(
+        [{"$match": {"fullDocument.trace_id": "tr_test_val_02"}}],
+        max_await_time_ms=200,
+    ) as stream:
+        r_ok = client.post("/api/db/validate-test", json={"document": valid_doc})
+        assert r_ok.status_code == 200
+        assert r_ok.get_json()["valid"] is True
+        assert stream.try_next() is None
+    assert mongo_client[config.DB_NAME].spans.count_documents(
+        {"trace_id": {"$in": ["tr_test_val_01", "tr_test_val_02"]}}
+    ) == 0
 
 
 def test_db_cdc_stats_endpoint(client):

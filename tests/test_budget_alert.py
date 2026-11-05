@@ -315,3 +315,35 @@ def test_b9_skip_jev_semantic_loop_for_sim_and_test_traces(clean_workspace, monk
     assert budget_alert.check_semantic_loop_with_jev("tr_sim_0001") is False
     assert budget_alert.check_semantic_loop_with_jev("tr_test_p4a_loop") is False
     assert http_call_count == 0
+
+
+def test_semantic_loop_uses_latest_spans_in_chronological_order(clean_workspace, monkeypatch):
+    import json
+
+    trace_id = "tr_live_latest"
+    start = datetime(2026, 10, 7, tzinfo=timezone.utc)
+    clean_workspace.spans.insert_many([
+        {"_id": f"{TEST_SPAN_PREFIX}latest_{i:02d}", "trace_id": trace_id,
+         "operation_name": f"operation_{i:02d}", "start_time": start + timedelta(seconds=i)}
+        for i in range(30)
+    ], bypass_document_validation=True)
+    monkeypatch.setenv("OPENROUTER_API_KEY", "test")
+
+    class Response:
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *args):
+            pass
+
+        def read(self):
+            return b'{"answers":{"loop_status":{"choice":"stuck_loop"}}}'
+
+    def request(req, timeout):
+        state = json.loads(req.data)["state"]
+        assert state.endswith(" -> ".join(f"operation_{i:02d}" for i in range(18, 30)))
+        assert "operation_00" not in state
+        return Response()
+
+    monkeypatch.setattr(budget_alert.urllib.request, "urlopen", request)
+    assert budget_alert.check_semantic_loop_with_jev(trace_id) is True

@@ -1704,14 +1704,37 @@ async function loadLive() {
       </div>`;
 
   if (!st.reachable) {
-    $("ocSessions").innerHTML = "";
+    clearOcSessions();
     return;
   }
 
-  renderOcSessions(await (await fetch("/api/oc/sessions")).json());
+  try {
+    await loadOcSessions();
+  } catch (err) {
+    showOcSessionsError(err);
+  }
 }
 
 let _ocSig = "";
+function clearOcSessions() {
+  $("ocSessions").innerHTML = "";
+  delete $("ocSessions").dataset.rendered;
+  window._ocRows = [];
+}
+
+function showOcSessionsError(err) {
+  clearOcSessions();
+  $("ocSessions").textContent = "Không tải được danh sách phiên: " + err.message;
+}
+
+async function loadOcSessions() {
+  const response = await fetch("/api/oc/sessions");
+  const data = await response.json();
+  if (!response.ok) throw new Error(data.error || `HTTP ${response.status}`);
+  if (!Array.isArray(data)) throw new Error("Phản hồi danh sách phiên không hợp lệ");
+  renderOcSessions(data);
+}
+
 function renderOcSessions(rows) {
   window._ocRows = rows;
   const sig = rows.map((s) => s.id + ":" + s.updated + ":" + s.tracked).join("|");
@@ -2269,8 +2292,7 @@ setInterval(async () => {
     return;
   }
   try {
-    const rows = await (await fetch("/api/oc/sessions")).json();
-    if (!rows.error) renderOcSessions(rows);
+    await loadOcSessions();
     const w = await (await fetch("/api/oc/watched")).json();
     const n = (w.tracked || []).length;
     syncNote(
@@ -2278,7 +2300,8 @@ setInterval(async () => {
         ? `Server đang theo dõi ${n} phiên · Quét cuối: ${w.last_sweep ? new Date(w.last_sweep).toLocaleTimeString("vi-VN") : "—"}`
         : "Chưa theo dõi phiên nào — nhấn Theo dõi trên danh sách"
     );
-  } catch {
+  } catch (err) {
+    showOcSessionsError(err);
     syncNote("Lỗi kết nối backend — hãy kiểm tra server");
   }
 }, 10000);

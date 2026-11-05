@@ -555,7 +555,7 @@ def api_db_validate_test():
     if not sample_doc or not isinstance(sample_doc, dict):
         return jsonify({"error": "document is required as JSON object"}), 400
 
-    fake_id = f"test_val_{uuid.uuid4().hex[:8]}"
+    fake_id = f"test_val_{uuid.uuid4().hex}"
     doc_to_test = dict(sample_doc)
     doc_to_test["_id"] = fake_id
 
@@ -569,20 +569,26 @@ def api_db_validate_test():
                 pass
 
     try:
-        DB.spans.insert_one(doc_to_test)
-        DB.spans.delete_one({"_id": fake_id})
+        with CLIENT.start_session() as session:
+            session.start_transaction()
+            try:
+                DB.spans.insert_one(doc_to_test, session=session)
+            finally:
+                session.abort_transaction()
         return jsonify({
             "valid": True,
             "status": "VALID",
             "message": "Tài liệu vượt qua kiểm tra $jsonSchema strict trên MongoDB (Dữ liệu hoàn toàn hợp lệ)",
         })
     except pymongo.errors.OperationFailure as exc:
+        if exc.code != 121:
+            return jsonify({"error": str(exc)}), 500
         return jsonify({
             "valid": False,
             "status": "VALIDATION_FAILED",
             "error_code": exc.code,
             "error_name": "DocumentValidationFailure (Code 121)",
-            "details": exc.details if hasattr(exc, "details") else str(exc),
+            "details": _jsonable(exc.details) if exc.details else str(exc),
             "message": str(exc),
         }), 422
     except Exception as exc:
@@ -656,7 +662,8 @@ def api_oc_ingest():
         {"_id": session_id},
         {"$set": {"trace_id": result["trace_id"],
                   "updated": (sessions[session_id].get("time") or {}).get("updated", 0),
-                  "at": datetime.now(timezone.utc)}},
+                  "at": datetime.now(timezone.utc)},
+         "$unset": {"ingest_error": "", "failed_updated": "", "retry_after": "", "failure_count": ""}},
         upsert=True,
     )
     return jsonify(_jsonable(result))
@@ -720,14 +727,24 @@ def oc_auto_once() -> dict[str, Any]:
         out["checked"] += 1
         upd = (s.get("time") or {}).get("updated", 0)
         if upd and upd > (doc.get("updated") or 0):
+            if time.time() < doc.get("retry_after", 0):
+                continue
             try:
                 result = _ingest_session(sid)
-            except Exception:
+            except Exception as exc:
+                failures = min(doc.get("failure_count", 0) + 1, 7)
+                DB["tracked"].update_one(
+                    {"_id": sid},
+                    {"$set": {"failed_updated": upd, "failure_count": failures,
+                              "retry_after": time.time() + min(60 * 2 ** (failures - 1), 3600),
+                              "ingest_error": str(exc)[:300]}},
+                )
                 continue
             DB["tracked"].update_one(
                 {"_id": sid},
                 {"$set": {"updated": upd, "trace_id": result["trace_id"],
-                          "at": datetime.now(timezone.utc)}},
+                          "at": datetime.now(timezone.utc)},
+                 "$unset": {"ingest_error": "", "failed_updated": "", "retry_after": "", "failure_count": ""}},
             )
             out["ingested"].append(sid)
     _oc_last_sweep["at"] = datetime.now(timezone.utc).isoformat()

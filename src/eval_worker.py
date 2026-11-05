@@ -26,6 +26,8 @@ import time
 from typing import Any
 import urllib.request
 import urllib.error
+import re
+import uuid
 
 import pymongo
 from pymongo import MongoClient, ReturnDocument
@@ -225,13 +227,21 @@ def process_span(span: dict[str, Any], *, seed: int = config.RANDOM_SEED) -> dic
         "evaluations.status": "completed",
     }
 
-    span_id = span.get("_id")
-    if span_id is not None:
-        DB.spans.update_one({"_id": span_id}, {"$set": update_fields})
-
+    # Update the parent first: if it fails, the span remains retryable.
     trace_id = span.get("trace_id")
     if flag and trace_id is not None:
         DB.traces.update_one({"_id": trace_id}, {"$set": {"has_hallucination": True}})
+
+    span_id = span.get("_id")
+    if span_id is not None:
+        query: dict[str, Any] = {"_id": span_id}
+        claim_token = span.get("evaluations", {}).get("claim_token")
+        if claim_token is not None:
+            query.update({"evaluations.status": "processing", "evaluations.claim_token": claim_token})
+        DB.spans.update_one(query, {
+            "$set": update_fields,
+            "$unset": {"evaluations.claim_token": "", "evaluations.claimed_at": ""},
+        })
 
     return update_fields
 
@@ -247,37 +257,55 @@ def startup_cleanup(db: pymongo.database.Database, timeout_s: int = 60) -> int:
             {"evaluations.claimed_at": None},
         ],
     }
-    res = db.spans.update_many(query, {"$set": {"evaluations.status": "pending"}})
+    res = db.spans.update_many(query, {
+        "$set": {"evaluations.status": "pending"},
+        "$unset": {"evaluations.claim_token": "", "evaluations.claimed_at": ""},
+    })
     if res.modified_count > 0:
         print(f"[eval_worker] Reset {res.modified_count} spans ket 'processing' ve 'pending'")
     return int(res.modified_count)
 
 
+def _claim(query: dict[str, Any]) -> dict[str, Any] | None:
+    """Atomically claim a pending span, assigning a unique ownership token."""
+    return DB.spans.find_one_and_update(
+        {**query, "evaluations.status": "pending"},
+        {"$set": {
+            "evaluations.status": "processing",
+            "evaluations.claimed_at": datetime.now(timezone.utc),
+            "evaluations.claim_token": uuid.uuid4().hex,
+        }},
+        return_document=ReturnDocument.AFTER,
+    )
+
+
+def _process_claimed(span: dict[str, Any], *, seed: int) -> bool:
+    try:
+        process_span(span, seed=seed)
+        return True
+    except Exception as exc:
+        # Leave the claim in processing. Periodic stale-claim cleanup retries it
+        # after the timeout, rather than spinning on a permanently bad span.
+        print(f"[eval_worker] Loi span {span.get('_id')}: {exc}")
+        return False
+
+
 def poll_once(batch_filter: str | None = None, *, seed: int = config.RANDOM_SEED) -> int:
     """Quét và xử lý tất cả các span đang pending trong database một lượt."""
-    query: dict[str, Any] = {"evaluations.status": "pending"}
+    query: dict[str, Any] = {}
     if batch_filter:
         query["$or"] = [
-            {"trace_id": {"$regex": f"^{batch_filter}"}},
+            {"trace_id": {"$regex": f"^{re.escape(batch_filter)}"}},
             {"tags": batch_filter},
         ]
 
     processed = 0
     while True:
-        span = DB.spans.find_one_and_update(
-            query,
-            {
-                "$set": {
-                    "evaluations.status": "processing",
-                    "evaluations.claimed_at": datetime.now(timezone.utc),
-                }
-            },
-            return_document=ReturnDocument.AFTER,
-        )
+        span = _claim(query)
         if span is None:
             break
-        process_span(span, seed=seed)
-        processed += 1
+        if _process_claimed(span, seed=seed):
+            processed += 1
 
     return processed
 
@@ -292,6 +320,7 @@ def poll_loop(
     print(f"[eval_worker] Fallback polling moi {interval_s}s (Ctrl+C de dung)...")
     try:
         while True:
+            startup_cleanup(DB)
             count = poll_once(batch_filter, seed=seed)
             if count == 0:
                 time.sleep(interval_s)
@@ -321,13 +350,25 @@ def run(
     try:
         pipeline = [{"$match": {"operationType": "insert"}}]
         print("[eval_worker] Bat dau watch MongoDB Change Streams tren spans...")
-        with DB.spans.watch(pipeline) as stream:
-            for change in stream:
-                doc = change.get("fullDocument")
-                if doc and doc.get("evaluations", {}).get("status") == "pending":
-                    if batch and batch not in doc.get("tags", []) and not str(doc.get("trace_id", "")).startswith(batch):
-                        continue
-                    process_span(doc, seed=seed)
+        # watch() opens the server cursor before the pending scan. Inserts
+        # during the scan are therefore retained in the stream; the atomic
+        # claim makes any overlap harmless.
+        with DB.spans.watch(pipeline, max_await_time_ms=500) as stream:
+            poll_once(batch, seed=seed)
+            next_recovery = time.monotonic() + 5
+            while stream.alive:
+                change = stream.try_next()
+                if change:
+                    doc = change.get("fullDocument")
+                    if doc and doc.get("evaluations", {}).get("status") == "pending":
+                        if not batch or batch in doc.get("tags", []) or str(doc.get("trace_id", "")).startswith(batch):
+                            span = _claim({"_id": doc["_id"]})
+                            if span is not None:
+                                _process_claimed(span, seed=seed)
+                if time.monotonic() >= next_recovery:
+                    startup_cleanup(DB)
+                    poll_once(batch, seed=seed)
+                    next_recovery = time.monotonic() + 5
     except (pymongo.errors.OperationFailure, pymongo.errors.PyMongoError) as exc:
         print(f"[eval_worker] Change Streams khong kha dung ({exc}). Chuyen sang fallback polling.")
         poll_loop(batch, seed=seed)

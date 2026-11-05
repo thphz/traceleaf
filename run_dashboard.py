@@ -23,11 +23,13 @@ import argparse
 import atexit
 import base64
 import os
+import queue
 import re
 from pathlib import Path
 import shutil
 import subprocess
 import sys
+import threading
 import time
 import urllib.error
 import urllib.request
@@ -84,45 +86,64 @@ def start_own_serve(base_url: str, port: int, timeout_s: float = 30.0) -> tuple[
     """
     log_path = Path(__file__).resolve().parent / "results" / "serve.log"
     log_path.parent.mkdir(parents=True, exist_ok=True)
-    log = open(log_path, "w", encoding="utf-8", errors="replace")
+    passwords: queue.Queue[str] = queue.Queue()
     proc = subprocess.Popen(
         _serve_cmd(port),
         stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
         text=True, encoding="utf-8", errors="replace", bufsize=1,
     )
-    deadline = time.time() + timeout_s
-    while time.time() < deadline:
+    def read_output() -> None:
+        with open(log_path, "w", encoding="utf-8", errors="replace") as log:
+            if proc.stdout is None:
+                return
+            for line in proc.stdout:
+                log.write(line)
+                log.flush()
+                match = PW_RE.search(line)
+                if match:
+                    passwords.put(match.group(1))
+
+    threading.Thread(target=read_output, daemon=True).start()
+    deadline = time.monotonic() + timeout_s
+    password = None
+    while (remaining := deadline - time.monotonic()) > 0:
         if proc.poll() is not None:
             print(f"[launch] serve ket ngay (code={proc.returncode}) — xem {log_path}")
             return proc, None
-        line = proc.stdout.readline() if proc.stdout else ""
-        if not line:
-            time.sleep(0.2)
-            continue
-        log.write(line)
-        log.flush()
-        m = PW_RE.search(line)
-        if not m:
-            continue
-        pw = m.group(1)
-        for _ in range(30):
-            if proc.poll() is not None:
-                print(f"[launch] serve chet ngay sau khi in password (code={proc.returncode})")
-                return proc, None
-            if probe(base_url, pw, timeout=2.0):
-                return proc, pw
-            time.sleep(0.4)
-        return proc, pw
+        if password is None:
+            try:
+                password = passwords.get(timeout=min(0.2, remaining))
+            except queue.Empty:
+                continue
+        else:
+            if probe(base_url, password, timeout=min(2.0, remaining)):
+                return proc, password
+            time.sleep(min(0.4, max(0, deadline - time.monotonic())))
+    _stop(proc)
     return proc, None
 
 
 def _stop(proc: subprocess.Popen) -> None:
+    if proc.poll() is not None:
+        return
     try:
-        if proc.poll() is None:
-            proc.terminate()
+        if os.name == "nt":
+            result = subprocess.run(
+                ["taskkill", "/PID", str(proc.pid), "/T", "/F"],
+                stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                timeout=5, check=False,
+            )
+            if result.returncode == 0:
+                proc.wait(timeout=5)
+                return
+        proc.terminate()
+        proc.wait(timeout=5)
+    except (OSError, subprocess.SubprocessError):
+        try:
+            proc.kill()
             proc.wait(timeout=5)
-    except Exception:
-        pass
+        except (OSError, subprocess.SubprocessError):
+            pass
 
 
 def main() -> None:

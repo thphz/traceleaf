@@ -29,6 +29,7 @@ if hasattr(sys.stderr, "reconfigure"):
     sys.stderr.reconfigure(encoding="utf-8", errors="replace")
 import threading
 import time
+from uuid import uuid4
 from typing import Any
 
 from pymongo import MongoClient
@@ -789,19 +790,29 @@ def step_9_checklist() -> bool:
 
     checks: list[tuple[str, bool, str]] = []
 
-    # 1. P1: collections + pricing
+    # 1. P1: bốn validator thực sự đang bật và số dòng giá
     pricing_count = DB.model_pricing.count_documents({})
-    checks.append(("P1: Collections validator strict + 7 model_pricing records", pricing_count == 7, f"pricing={pricing_count}/7"))
+    collections = {c["name"]: c for c in DB.list_collections()}
+    validated = [
+        name for name in ("traces", "spans", "model_pricing", "budgets")
+        if collections.get(name, {}).get("options", {}).get("validator", {}).get("$jsonSchema")
+        and collections[name]["options"].get("validationLevel", "strict") == "strict"
+        and collections[name]["options"].get("validationAction", "error") == "error"
+    ]
+    checks.append(("P1: 4 validator strict + 7 model_pricing records", len(validated) == 4 and pricing_count == 7, f"validators={len(validated)}/4, pricing={pricing_count}/7"))
 
     # 2. P2: simulator traces ~200, spans ~600-900
     total_traces = DB.traces.count_documents({"workspace_id": "ws_banking"})
     total_spans = DB.spans.count_documents({})
     checks.append(("P2: Simulator sinh du 200 traces (spans ~600-900)", total_traces >= 200 and 600 <= total_spans <= 1000, f"traces={total_traces}, spans={total_spans}"))
 
-    # 3. P2: agent_loop dung 60 spans
+    # 3. P2: agent_loop dung 50 OK va 10 CIRCUIT_OPEN
     agent_loop_tr = DB.traces.find_one({"tags": "agent_loop"})
-    loop_spans = DB.spans.count_documents({"trace_id": agent_loop_tr["_id"]}) if agent_loop_tr else 0
-    checks.append(("P2: Ca agent_loop co dung 60 spans (50 OK + 10 CIRCUIT_OPEN)", loop_spans == 60, f"spans={loop_spans}/60"))
+    loop_id = agent_loop_tr["_id"] if agent_loop_tr else None
+    loop_ok = DB.spans.count_documents({"trace_id": loop_id, "status.code": "OK"}) if loop_id else 0
+    loop_open = DB.spans.count_documents({"trace_id": loop_id, "status.code": "CIRCUIT_OPEN"}) if loop_id else 0
+    loop_total = DB.spans.count_documents({"trace_id": loop_id}) if loop_id else 0
+    checks.append(("P2: Agent loop 50 OK + 10 CIRCUIT_OPEN", loop_total == 60 and loop_ok == 50 and loop_open == 10, f"total={loop_total}, OK={loop_ok}, open={loop_open}"))
 
     # 4. P3: Case C1 dat 0.00753 USD
     rates_q3_doc = cost_engine.lookup_pricing("gpt-4o-2024-08-06", datetime(2026, 10, 5, tzinfo=timezone.utc))
@@ -820,29 +831,77 @@ def step_9_checklist() -> bool:
         span_sum = round(agg[0]["total"], 5) if agg else 0.0
         if abs(span_sum - round(tr.get("total_cost_usd", 0.0), 5)) > 1e-6:
             mismatches += 1
-    checks.append(("P3: Invariant SUM(span.cost_usd) == trace.total_cost_usd (< 1e-6)", mismatches == 0, f"mismatches={mismatches}"))
+    uncosted = DB.spans.count_documents({"cost_usd": None})
+    checks.append(("P3: SUM(span.cost_usd) == trace.total_cost_usd; khong sot span", mismatches == 0 and uncosted == 0, f"mismatches={mismatches}, uncosted={uncosted}"))
 
-    # 6. P4a: Budget canh bao phan tang dung moc spend & khong lap
+    # 6. P4a: các ngưỡng thực sự đã đạt phải được báo đúng một lần
     alerts = list(DB.alerts.find({"workspace_id": "ws_banking"}))
     levels = [a.get("level") for a in alerts]
-    budget_ok = ("WARN_50" in levels) and ("CIRCUIT_BREAKER" in levels)
-    no_dups = len(levels) == len(set(levels))
     budget_doc = DB.budgets.find_one({"workspace_id": "ws_banking"})
     curr_spend_val = budget_doc.get("current_spend_usd", 0.0) if budget_doc else 0.0
-    limit_val = budget_doc.get("budget_limit_usd", 5.0) if budget_doc else 5.0
-    checks.append(("P4a: Budget canh bao phan tang dung moc spend & khong lap", budget_ok and no_dups, f"levels={levels} (spend {curr_spend_val:.2f}/{limit_val:.2f} USD)"))
+    limit_val = budget_doc.get("budget_limit_usd", 0.0) if budget_doc else 0.0
+    ratio = curr_spend_val / limit_val if limit_val > 0 else 0.0
+    expected_levels = {level for threshold, level in ((0.5, "WARN_50"), (0.8, "WARN_80"), (1.0, "HARD_100")) if ratio + 1e-9 >= threshold}
+    actual_levels = set(levels) - {"CIRCUIT_BREAKER"}
+    budget_ok = bool(budget_doc) and expected_levels == actual_levels and levels.count("CIRCUIT_BREAKER") == 1 and len(levels) == len(set(levels))
+    checks.append(("P4a: Alert dung nguong da dat, khong lap + breaker", budget_ok, f"levels={levels} (spend {curr_spend_val:.2f}/{limit_val:.2f} USD)"))
+    # Kiểm chứng đủ ba ngưỡng trên workspace tạm, không thay đổi ngân sách demo.
+    threshold_workspace = f"ws_test_demo_threshold_{uuid4().hex}"
+    threshold_levels: list[str] = []
+    threshold_ok = False
+    try:
+        DB.budgets.insert_one({
+            "workspace_id": threshold_workspace,
+            "budget_limit_usd": config.BUDGET_LIMIT_USD,
+            "current_spend_usd": 0.0,
+            "triggered": [],
+            "circuit_breaker_open": False,
+        })
+        for fraction in (0.5, 0.3, 0.2, 0.01):
+            budget_alert.charge(threshold_workspace, config.BUDGET_LIMIT_USD * fraction)
+        threshold_levels = [a["level"] for a in DB.alerts.find({"workspace_id": threshold_workspace})]
+        threshold_ok = sorted(threshold_levels) == sorted(["WARN_50", "WARN_80", "HARD_100"])
+    finally:
+        DB.alerts.delete_many({"workspace_id": threshold_workspace})
+        DB.budgets.delete_many({"workspace_id": threshold_workspace})
+    checks.append(("P4a: Thu 3 nguong 50/80/100 khong lap", threshold_ok, f"levels={sorted(threshold_levels)}"))
     # 7. P4a: Circuit breaker ngat o ca agent_loop
     cb_spans_count = DB.spans.count_documents({"status.code": "CIRCUIT_OPEN"})
     checks.append(("P4a: Circuit breaker ngat agent loop (spans CIRCUIT_OPEN > 0)", cb_spans_count == 10, f"circuit_open_spans={cb_spans_count}/10"))
 
     # 8. P4b: Worker completed 100% spans + bat co has_hallucination
-    pending_count = DB.spans.count_documents({"evaluations.status": "pending"})
+    pending_count = DB.spans.count_documents({"evaluations.status": {"$in": ["pending", "processing"]}})
     hal_traces_count = DB.traces.count_documents({"has_hallucination": True})
-    checks.append(("P4b: Worker cham 100% completed, bat co has_hallucination", pending_count == 0 and hal_traces_count >= 5, f"pending={pending_count}, hal_traces={hal_traces_count}"))
+    checks.append(("P4b: Worker het pending/processing, bat co hallucination", pending_count == 0 and hal_traces_count >= 5, f"unfinished={pending_count}, hal_traces={hal_traces_count}"))
 
-    # 9. P5: 5 chi muc va $percentile t-digest tinh P50/P95/P99
-    idx_spans = len(list(DB.spans.list_indexes()))
-    checks.append(("P5: 5 chi muc toi uu + $percentile t-digest tinh toan thanh cong", idx_spans >= 5, f"spans_indexes={idx_spans}"))
+    # 9. P5: kiểm tra đúng 5 chỉ mục và thực thi $percentile
+    trace_indexes = {idx["name"]: idx for idx in DB.traces.list_indexes()}
+    span_indexes = {idx["name"]: idx for idx in DB.spans.list_indexes()}
+    expected_indexes = {
+        "idx_traces_workspace_start_desc": (trace_indexes, [("workspace_id", 1), ("start_time", -1)], None, None),
+        "idx_spans_trace_start_asc": (span_indexes, [("trace_id", 1), ("start_time", 1)], None, None),
+        "idx_spans_hallucination_partial": (span_indexes, [("evaluations.hallucination.flag", 1), ("start_time", -1)], {"evaluations.hallucination.flag": True}, None),
+        "idx_spans_error_partial": (span_indexes, [("status.code", 1), ("start_time", -1)], {"status.code": {"$in": ["ERROR", "CIRCUIT_OPEN"]}}, None),
+        "idx_spans_staging_ttl_14d": (span_indexes, [("created_at", 1)], {"tags": "staging"}, 1209600),
+    }
+    valid_indexes = [
+        name for name, (indexes, key, partial, ttl) in expected_indexes.items()
+        if name in indexes and list(indexes[name]["key"].items()) == key
+        and indexes[name].get("partialFilterExpression") == partial
+        and indexes[name].get("expireAfterSeconds") == ttl
+    ]
+    try:
+        percentiles = list(DB.spans.aggregate([
+            {"$match": {"span_kind": "LLM"}},
+            {"$group": {"_id": None, "values": {"$percentile": {
+                "input": "$duration_ms", "p": [0.5, 0.95, 0.99], "method": "approximate"
+            }}}},
+        ]))
+        percentile_ok = bool(percentiles and len(percentiles[0]["values"]) == 3 and all(v is not None for v in percentiles[0]["values"]))
+    except Exception as exc:
+        percentile_ok = False
+        print(f"[checklist] $percentile that bai: {exc}")
+    checks.append(("P5: 5 chi muc dung cau hinh + $percentile", len(valid_indexes) == 5 and percentile_ok, f"indexes={len(valid_indexes)}/5, percentile={percentile_ok}"))
 
     # 10. Ve sinh database: khong ton dong workspace test
     test_traces_junk = DB.traces.count_documents({"workspace_id": {"$regex": "^ws_test_"}})

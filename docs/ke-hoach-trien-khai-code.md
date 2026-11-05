@@ -40,14 +40,14 @@
 4. `mongosh --quiet --eval "rs.initiate()"` → chờ ~5s, primary tự bầu.
 5. Smoke test: `mongosh --quiet --eval "db.hello().isWritablePrimary"` phải trả `true`.
 
-> Máy không cấu hình được replica set → chuyển **fallback polling** (mục 5.6.3), không đổi phần còn lại.
+> Không có replica set thì worker có thể dùng fallback polling; các thao tác tính phí yêu cầu replica set để bảo đảm nhất quán.
 
 ### 2.2. Python
 
 ```bash
 cd /d/TraceLeaf
 python -m venv .venv && source .venv/Scripts/activate
-pip install pymongo python-dotenv flask
+pip install -r requirements.txt
 ```
 
 ### 2.3. Khởi tạo repo
@@ -75,6 +75,9 @@ opencode serve                    # server REST mặc định 127.0.0.1:4096
 ```
 traceleaf/
 ├── README.md                    # hướng dẫn cài đặt + chạy demo (Phase 6)
+├── requirements.txt             # phiên bản phụ thuộc trực tiếp
+├── run_demo.py                  # orchestrator end-to-end
+├── run_dashboard.py             # launcher dashboard và OpenCode
 ├── .env.example                 # MONGO_URI, DB_NAME, RANDOM_SEED, ... (Phase 0)
 ├── .gitignore                   (Phase 0)
 ├── AGENTS.md                    # quy tắc làm việc AI agent (ngoài phase)
@@ -109,8 +112,9 @@ traceleaf/
 │   ├── test_cost_engine.py      (Phase 3, ĐÃ CÓ)
 │   ├── test_eval_worker.py      (Phase 4b, ĐÃ CÓ)
 │   ├── test_dashboard.py        (Phase 7, ĐÃ CÓ)
+│   ├── test_dashboard_regressions.py
+│   ├── test_run_dashboard.py
 │   └── test_budget_alert.py     (Phase 4, ĐÃ CÓ)
-├── run_demo.py                  # orchestrator end-to-end (Phase 6, ĐÃ CÓ)
 └── results/                     # kết quả chạy phục vụ báo cáo (Phase 5–6)
 ```
 
@@ -184,7 +188,8 @@ db.createCollection("spans", { validator: { $jsonSchema: {
     },
     cost_usd:   { bsonType: ["double", "null"] },
     evaluations:{ bsonType: "object" },
-    "status.code": { enum: ["OK", "ERROR", "CIRCUIT_OPEN"] }
+    status: { bsonType: "object", required: ["code"],
+      properties: { code: { enum: ["OK", "ERROR", "CIRCUIT_OPEN"] } } }
   }
 }}, validationLevel: "strict" });
 ```
@@ -263,9 +268,9 @@ def span_cost(usage: Usage, rates: Rates) -> float:
     # (4.1) trả (c_in + c_out) / 1_000_000, làm tròn 5 chữ số thập phân
 
 def apply_span(span_id: str) -> float:
-    # span_cost → updateOne spans $set cost_usd
-    #            → updateOne traces {$inc: {total_cost_usd: c, "total_tokens.<loại>": n, ...}}
-    #            → budget_alert.charge(workspace, c)   # hook tầng 1
+    # Tra giá, nếu thiếu báo lỗi và giữ span chưa tính để chạy lại.
+    # Transaction MongoDB ghi span, $inc trace/tokens, budget và alerts cùng lúc.
+    # Replica set hoặc mongos bắt buộc; lần chạy lại không cộng trùng.
 
 def recompute_trace(trace_id: str) -> None:  # đối chiếu: tổng span == total_cost_usd trace
 ```
@@ -314,8 +319,9 @@ Test (`test_budget_alert.py`): nạp 2.60 → 1 cảnh báo (50%); nạp tiếp 
 ```python
 def run(batch: str | None = None) -> None:   # chạy đến Ctrl+C
     with db.spans.watch([{"$match": {"operationType": "insert"}}]) as stream:
-        for change in stream:
-            process_span(change["fullDocument"])
+        poll_once(batch)  # quét backlog sau khi mở stream
+        # mỗi event được claim nguyên tử trước khi process_span;
+        # định kỳ khôi phục claim quá hạn và quét lại pending
 
 def process_span(span: dict) -> None:
     # NLI path — 100% lưu lượng, mô phỏng 50–150ms:
@@ -323,14 +329,7 @@ def process_span(span: dict) -> None:
     flag = score >= 0.5
     # Judge path — lấy mẫu JUDGE_SAMPLE_RATE hoặc trace lỗi:
     rationale = judge(span) if should_sample(span) else None
-    db.spans.update_one({"_id": span["_id"]}, {"$set": {
-        "evaluations.hallucination": {"flag": flag, "score": round(score, 2),
-            "model": "mock-nli-v1", "evaluator_type": "nli_classifier",
-            "evaluated_at": utcnow()},
-        "evaluations.judge_rationale": rationale,
-        "evaluations.status": "completed"}})
-    if flag:
-        db.traces.update_one({"_id": span["trace_id"]}, {"$set": {"has_hallucination": True}})
+    # Nếu flag: cập nhật trace cha; hoàn tất span chỉ khi còn claim hợp lệ.
 ```
 
 **Fallback polling** (nếu không có replica set): vòng lặp `find({"evaluations.status": "pending"})` + `update_one` nhận quyền xử lý (`$set status: "processing"` điều kiện `pending`) mỗi 500ms — semantics tương đương, ghi chú trong báo cáo là đơn giản hóa.
@@ -350,7 +349,7 @@ db.spans.createIndex({ trace_id: 1, start_time: 1 });
 db.spans.createIndex({ "evaluations.hallucination.flag": 1, start_time: -1 },
   { partialFilterExpression: { "evaluations.hallucination.flag": true } });
 db.spans.createIndex({ "status.code": 1, start_time: -1 },
-  { partialFilterExpression: { "status.code": { $ne: "OK" } } });
+  { partialFilterExpression: { "status.code": { $in: ["ERROR", "CIRCUIT_OPEN"] } } });
 db.spans.createIndex({ created_at: 1 },
   { expireAfterSeconds: 1209600, partialFilterExpression: { tags: "staging" } });
 // AFTER: explain() lại → results/explain_after.json
@@ -403,9 +402,8 @@ Quy tắc ánh xạ (tên trường theo API v2 thật, đã đối chiếu v2.0
 ```
 simulator ──(insert span, evaluations.status="pending", usage đầy đủ)──► db.spans
 opencode_collector ──(insert span thật tag "opencode", evaluations.status="pending")──► db.spans
-db.spans ──(change stream insert)──► eval_worker ──($set completed/flag)──► db.spans
-cost_engine: đọc span (usage+model+start_time) → $set cost_usd → $inc trace → budget_alert.charge
-budget_alert: $inc budgets.current_spend_usd → alerts insert → circuit_breaker_open
+db.spans ──(change stream + quét pending/claim)──► eval_worker ──($set completed/flag)──► db.spans
+cost_engine: transaction [span.cost_usd, trace tổng, budget, alerts]
 ```
 
 Ràng buộc bắt buộc tại các "mối nối":
@@ -424,7 +422,7 @@ Ràng buộc bắt buộc tại các "mối nối":
 | Integration | reset→seed→generate(50)→cost→alerts→worker trên DB thật; collector: 1 session OpenCode thật | `run_demo.py --step` | không exception, invariant: Σ cost span = total_cost_usd từng trace (sai lệch < 1e-6 do làm tròn); session có N message assistant → ≥ N span LLM |
 | E2E | `run_demo.py` toàn bộ, kiểm checklist bước 9 | tay + script | tất cả PASS liên tục 3 lần chạy |
 
-**Invariant kiểm tra tự động** (bước 9 orchestrator): Σ span cost = trace total; số alerts = 3 + breaker; mọi span pending ≤ 5s → completed; count span `CIRCUIT_OPEN` > 0 khi có ca agent_loop.
+**Invariant kiểm tra tự động** (bước 9 orchestrator): validator strict; 5 index và `$percentile`; Σ span cost = trace total; alerts đúng các ngưỡng đã đạt và không lặp; thử riêng ba ngưỡng 50/80/100 trên workspace tạm; không còn span pending/processing; agent loop có 50 OK + 10 CIRCUIT_OPEN. Ngân sách demo 5 USD mặc định không chạm đủ ba ngưỡng; checklist không đo thời gian xử lý từng span.
 
 ---
 
@@ -459,7 +457,7 @@ Ràng buộc bắt buộc tại các "mối nối":
 | Change Streams không chạy (standalone/quên replSet) | P0 smoke test | Bật replSet theo mục 2.1; không được → polling (5.6.3) |
 | `$percentile` không có (MongoDB < 7.0) | P1 | Nâng cấp server; cùng lắm dùng `$sort` + `$skip/$limit` tự tính phân vị (chấp nhận chậm, chỉ làm minh họa) |
 | Định dạng `usage` lệch giữa simulator/cost engine | P3 integration | Validator strict ở P1 chặn từ gốc; invariant bước 9 bắt lệch |
-| Worker chết giữa chừng → span kẹt "pending" | P4b | Fallback quét lại span pending quá 60s khi khởi động |
+| Worker chết giữa chừng → span kẹt "processing" | P4b | Định kỳ trả claim quá 60s về pending rồi thử lại; token claim ngăn ghi đè kết quả mới |
 | Làm tròn cost tích lũy lệch nhỏ với trace total | P7 integration | Dung sai 1e-6; report ghi rõ quy ước làm tròn 5 chữ số thập phân |
 | NLI mock quá "giả" khi thuyết trình bị hỏi | P6 | NLI giờ chấm trên **nội dung thật** từ OpenCode (không còn text giả hoàn toàn); thay model thật chỉ đổi 1 hàm `nli_score` |
 | OpenCode server không chạy / API đổi giữa phiên bản | P2b | Pin phiên bản; đối chiếu OpenAPI `/doc` trước khi viết; fallback: simulator (đã có sẵn) |

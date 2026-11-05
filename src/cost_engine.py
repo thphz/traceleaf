@@ -15,6 +15,7 @@ from datetime import datetime, timezone
 from typing import Any
 
 from pymongo import MongoClient
+from pymongo.write_concern import WriteConcern
 
 from src import config
 
@@ -136,78 +137,81 @@ def _extract_model(span: dict) -> str:
 
 
 def apply_span(span_id: str) -> float:
-    """Tinh phi 1 span, $set span, $inc trace, hook budget_alert.charge. Idempotent."""
+    """Atomically apply a span; retrying after an aborted transaction is safe.
+
+    A replica set (or mongos) is required. Existing costed spans are treated as
+    already applied; legacy partial writes cannot be identified automatically.
+    """
     span = DB.spans.find_one({"_id": span_id})
     if span is None:
         raise ValueError(f"span '{span_id}' khong ton tai")
+    if isinstance(span.get("cost_usd"), (int, float)):
+        return float(span["cost_usd"])
 
-    existing = span.get("cost_usd")
-    if isinstance(existing, (int, float)) and existing is not None:
-        # Da tinh -> khong $inc lai de tranh nhan doi
-        return float(existing)
-
-    usage: dict = span.get("usage") or {}
-    trace_id = span.get("trace_id")
-    pricing_id: str | None = None
-
-    if not usage:
-        # AGENT/TOOL/RETRIEVER khong co usage -> phi 0
-        cost = 0.0
-        t_input = t_output = t_cr = t_cw = t_reas = 0
-    else:
-        t_input = _get_int(usage, "input_tokens")
-        t_output = _get_int(usage, "output_tokens")
-        t_cr = _get_int(usage, "cache_read_tokens")
-        t_cw = _get_int(usage, "cache_write_tokens")
-        t_reas = _get_int(usage, "reasoning_tokens")
-
+    usage = span.get("usage") or {}
+    pricing = None
+    if usage:
         model = _extract_model(span)
         at = _ensure_aware(span.get("start_time"))
         pricing = lookup_pricing(model, at) if model else None
         if pricing is None:
-            print(f"[WARN] No pricing for model '{model}' at {at.isoformat()} -> cost 0")
-            cost = 0.0
-        else:
-            pricing_id = str(pricing.get("_id"))
-            cost = span_cost(usage, pricing.get("rates", {}))
+            raise ValueError(f"No pricing for model '{model}' at {at.isoformat()}")
+    cost = span_cost(usage, pricing.get("rates", {})) if pricing else 0.0
+    trace_id = span.get("trace_id")
+    if not trace_id:
+        raise ValueError(f"span '{span_id}' has no trace_id")
 
-    # Audit trail: luu dong gia da dung de doi chieu "tinh dung gia" tren dashboard
-    DB.spans.update_one({"_id": span_id}, {"$set": {"cost_usd": cost, "pricing_id": pricing_id}})
+    from src import budget_alert
+    reason = budget_alert.breaker_reason(str(trace_id))
 
-    if trace_id:
+    def apply(session):
+        current = DB.spans.find_one({"_id": span_id}, session=session)
+        if current is None:
+            raise ValueError(f"span '{span_id}' khong ton tai")
+        if isinstance(current.get("cost_usd"), (int, float)):
+            return float(current["cost_usd"])
+        for field in ("usage", "model_config", "start_time", "trace_id"):
+            if current.get(field) != span.get(field):
+                raise ValueError(f"span '{span_id}' changed during pricing; retry")
+        trace = DB.traces.find_one({"_id": trace_id}, session=session)
+        if not trace or not trace.get("workspace_id"):
+            raise ValueError(f"trace '{trace_id}' missing or has no workspace")
+        DB.spans.update_one(
+            {"_id": span_id},
+            {"$set": {"cost_usd": cost, "pricing_id": str(pricing["_id"]) if pricing else None}},
+            session=session,
+        )
         DB.traces.update_one(
             {"_id": trace_id},
-            {
-                "$inc": {
-                    "total_cost_usd": cost,
-                    "total_tokens.input": t_input if usage else 0,
-                    "total_tokens.output": t_output if usage else 0,
-                    "total_tokens.cache_read": t_cr if usage else 0,
-                    "total_tokens.cache_write": t_cw if usage else 0,
-                    "total_tokens.reasoning": t_reas if usage else 0,
-                }
-            },
+            {"$inc": {
+                "total_cost_usd": cost,
+                "total_tokens.input": _get_int(usage, "input_tokens"),
+                "total_tokens.output": _get_int(usage, "output_tokens"),
+                "total_tokens.cache_read": _get_int(usage, "cache_read_tokens"),
+                "total_tokens.cache_write": _get_int(usage, "cache_write_tokens"),
+                "total_tokens.reasoning": _get_int(usage, "reasoning_tokens"),
+            }}, session=session,
         )
-        # Hook tang 1: tru ngan sach workspace (ngoai le import cheo duy nhat theo §5.5,
-        # con lai cac module giao tiep qua MongoDB theo AGENTS §5).
-        trace = DB.traces.find_one({"_id": trace_id}, {"workspace_id": 1})
-        if trace and trace.get("workspace_id"):
-            from src import budget_alert
+        budget_alert.charge(str(trace["workspace_id"]), cost, trace_id=str(trace_id),
+                            _db=DB, _session=session, _breaker_reason=reason)
+        return cost
 
-            budget_alert.charge(str(trace["workspace_id"]), cost, trace_id=str(trace_id))
-
-    return cost
+    with DB.client.start_session() as session:
+        return session.with_transaction(apply, write_concern=WriteConcern("majority"))
 
 
 def recompute_trace(trace_id: str) -> None:
-    """Doi chieu: tong cost span == total_cost_usd trace (dung sai < 1e-6). $set lai tong."""
-    total = 0.0
-    for s in DB.spans.find({"trace_id": trace_id}, {"cost_usd": 1}):
-        c = s.get("cost_usd")
-        if isinstance(c, (int, float)) and c is not None:
-            total += float(c)
-    total = round(total, 5)
-    DB.traces.update_one({"_id": trace_id}, {"$set": {"total_cost_usd": total}})
+    """Reconcile cost against a transaction snapshot, conflicting with concurrent applies."""
+    def recompute(session):
+        total = sum(float(s["cost_usd"]) for s in DB.spans.find(
+            {"trace_id": trace_id, "cost_usd": {"$type": "number"}},
+            {"cost_usd": 1}, session=session,
+        ))
+        DB.traces.update_one({"_id": trace_id}, {"$set": {"total_cost_usd": round(total, 5)}},
+                             session=session)
+
+    with DB.client.start_session() as session:
+        session.with_transaction(recompute, write_concern=WriteConcern("majority"))
 
 
 def process_trace(trace_id: str) -> dict[str, Any]:

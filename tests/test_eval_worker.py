@@ -170,6 +170,64 @@ def test_unit_evaluate_with_jev_mocked(monkeypatch):
     assert "ERROR" in rationale_err
 
 
+@pytest.mark.parametrize("already_claimed", [True, False])
+def test_stream_opens_before_scan_and_claims_overlapping_insert(monkeypatch, already_claimed):
+    events = []
+    doc = {"_id": "new", "trace_id": "batch-one", "evaluations": {"status": "pending"}}
+
+    class Stream:
+        alive = True
+
+        def __enter__(self):
+            events.append("watch")
+            return self
+
+        def __exit__(self, *args):
+            pass
+
+        def try_next(self):
+            self.alive = False
+            return {"fullDocument": doc}
+
+    class Spans:
+        def watch(self, pipeline, **kwargs):
+            return Stream()
+
+    class Database:
+        spans = Spans()
+
+    monkeypatch.setattr(ew, "DB", Database())
+    monkeypatch.setattr(ew, "startup_cleanup", lambda db: 0)
+    monkeypatch.setattr(ew, "poll_once", lambda *args, **kwargs: events.append("scan"))
+    def claim(query):
+        events.append(("claim", query))
+        return None if already_claimed else {**doc, "evaluations": {"status": "processing"}}
+
+    monkeypatch.setattr(ew, "_claim", claim)
+    monkeypatch.setattr(ew, "process_span", lambda span, **kwargs: events.append(("process", span["evaluations"]["status"])))
+
+    ew.run(batch="batch")
+    expected = ["watch", "scan", ("claim", {"_id": "new"})]
+    if not already_claimed:
+        expected.append(("process", "processing"))
+    assert events == expected
+
+
+def test_failed_claim_does_not_stop_polling(monkeypatch):
+    spans = iter([{"_id": "bad"}, {"_id": "good"}, None])
+    seen = []
+    monkeypatch.setattr(ew, "_claim", lambda query: next(spans))
+
+    def process(span, *, seed):
+        seen.append(span["_id"])
+        if span["_id"] == "bad":
+            raise ValueError("bad span")
+
+    monkeypatch.setattr(ew, "process_span", process)
+    assert ew.poll_once(seed=42) == 1
+    assert seen == ["bad", "good"]
+
+
 # ==============================================================================
 # PHAN 2: INTEGRATION TEST TREN MONGODB THAT (WORKSPACE ws_test_p4b)
 # ==============================================================================
@@ -393,3 +451,55 @@ def test_db_poll_once_batch_processing(clean_workspace):
     # Trace normal phai giu flag False
     trace_norm = db.traces.find_one({"_id": trace_norm_id})
     assert trace_norm["has_hallucination"] is False
+
+
+def test_db_failed_span_recovers_after_claim_timeout(clean_workspace, monkeypatch):
+    db = clean_workspace
+    monkeypatch.setattr(ew, "DB", db)
+    trace_id = f"{TEST_TRACE_PREFIX}retry"
+    span_id = f"{TEST_SPAN_PREFIX}retry"
+    _insert_test_trace(db, trace_id)
+    _insert_test_span(db, span_id, trace_id)
+    original = ew.process_span
+    attempts = []
+
+    def fail_once(span, *, seed):
+        attempts.append(span["_id"])
+        if len(attempts) == 1:
+            raise ValueError("temporary failure")
+        return original(span, seed=seed)
+
+    monkeypatch.setattr(ew, "process_span", fail_once)
+    assert ew.poll_once(TEST_TRACE_PREFIX) == 0
+    assert ew.poll_once(TEST_TRACE_PREFIX) == 0
+    assert len(attempts) == 1
+    assert db.spans.find_one({"_id": span_id})["evaluations"]["status"] == "processing"
+    db.spans.update_one({"_id": span_id}, {"$set": {
+        "evaluations.claimed_at": datetime.now(timezone.utc) - timedelta(seconds=120),
+    }})
+    ew.startup_cleanup(db)
+    assert ew.poll_once(TEST_TRACE_PREFIX) == 1
+    assert db.spans.find_one({"_id": span_id})["evaluations"]["status"] == "completed"
+    assert len(attempts) == 2
+
+
+def test_db_claim_is_exclusive_and_stale_owner_cannot_complete(clean_workspace, monkeypatch):
+    db = clean_workspace
+    monkeypatch.setattr(ew, "DB", db)
+    trace_id = f"{TEST_TRACE_PREFIX}claim"
+    span_id = f"{TEST_SPAN_PREFIX}claim"
+    _insert_test_trace(db, trace_id)
+    _insert_test_span(db, span_id, trace_id)
+    first = ew._claim({"_id": span_id})
+    assert first is not None
+    assert ew._claim({"_id": span_id}) is None
+    db.spans.update_one({"_id": span_id}, {"$set": {
+        "evaluations.claimed_at": datetime.now(timezone.utc) - timedelta(seconds=120),
+    }})
+    ew.startup_cleanup(db)
+    second = ew._claim({"_id": span_id})
+    assert second is not None
+    ew.process_span(first, seed=42)
+    assert db.spans.find_one({"_id": span_id})["evaluations"]["status"] == "processing"
+    ew.process_span(second, seed=42)
+    assert db.spans.find_one({"_id": span_id})["evaluations"]["status"] == "completed"
