@@ -115,7 +115,11 @@ def _lookup_exact(model: str, at: datetime) -> dict | None:
     for doc in DB.model_pricing.find({}):
         pattern = doc.get("model_pattern", "")
         try:
-            if not re.search(pattern, model or ""):
+            matched = bool(re.search(pattern, model or ""))
+            if not matched and "/" not in (model or "") and pattern.startswith("^") and "/" in pattern:
+                bare_pattern = re.sub(r"^\^[A-Za-z0-9_.-]+/", "^", pattern, count=1)
+                matched = bool(re.search(bare_pattern, model or ""))
+            if not matched:
                 continue
         except re.error:
             continue
@@ -136,7 +140,10 @@ def _extract_model(span: dict) -> str:
     return str(mc.get("response_model") or mc.get("request_model") or "")
 
 
-def apply_span(span_id: str) -> float:
+_UNSET = object()
+
+
+def apply_span(span_id: str, *, _breaker_reason: Any = _UNSET) -> float:
     """Atomically apply a span; retrying after an aborted transaction is safe.
 
     A replica set (or mongos) is required. Existing costed spans are treated as
@@ -162,7 +169,7 @@ def apply_span(span_id: str) -> float:
         raise ValueError(f"span '{span_id}' has no trace_id")
 
     from src import budget_alert
-    reason = budget_alert.breaker_reason(str(trace_id))
+    reason = budget_alert.breaker_reason(str(trace_id)) if _breaker_reason is _UNSET else _breaker_reason
 
     def apply(session):
         current = DB.spans.find_one({"_id": span_id}, session=session)
@@ -216,15 +223,44 @@ def recompute_trace(trace_id: str) -> None:
 
 def process_trace(trace_id: str) -> dict[str, Any]:
     """Tinh phi toan bo span cua 1 trace roi chot tong bang recompute (tranh lech $inc)."""
-    span_ids = [s["_id"] for s in DB.spans.find({"trace_id": trace_id}, {"_id": 1})]
+    from src import budget_alert
+
+    spans = list(
+        DB.spans.find(
+            {"trace_id": trace_id},
+            {"_id": 1, "cost_usd": 1, "usage": 1, "model_config": 1, "start_time": 1},
+        )
+    )
+    pending = [s for s in spans if not isinstance(s.get("cost_usd"), (int, float))]
     total = 0.0
-    for sid in span_ids:
-        total += apply_span(sid)
+    if pending:
+        reason = budget_alert.breaker_reason(str(trace_id))
+        no_usage_ids = [s["_id"] for s in pending if not s.get("usage")]
+        if no_usage_ids and reason is None:
+            DB.spans.update_many(
+                {"_id": {"$in": no_usage_ids}, "cost_usd": None},
+                {"$set": {"cost_usd": 0.0, "pricing_id": None}},
+            )
+        unpriced_seen: set[tuple[str, Any]] = set()
+        for s in pending:
+            if not s.get("usage") and reason is None:
+                continue
+            model_key = (_extract_model(s), _ensure_aware(s.get("start_time")).date())
+            if s.get("usage") and model_key in unpriced_seen:
+                continue
+            try:
+                total += apply_span(s["_id"], _breaker_reason=reason)
+                reason = None
+            except ValueError as exc:
+                if "No pricing for model" not in str(exc):
+                    raise
+                unpriced_seen.add(model_key)
+                print(f"[WARN] bo qua {s['_id']}: {exc}")
     recompute_trace(trace_id)
     doc = DB.traces.find_one({"_id": trace_id}, {"total_cost_usd": 1})
     return {
         "trace_id": trace_id,
-        "spans": len(span_ids),
+        "spans": len(spans),
         "total_cost_usd": float(doc.get("total_cost_usd", 0.0)) if doc else round(total, 5),
     }
 

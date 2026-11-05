@@ -943,13 +943,36 @@ def step_10_live_collector() -> dict[str, Any]:
             print("[step 10] Server OpenCode dang hoat dong nhung chua co session nao. Bo qua live ingest.")
             return {"step": 10, "status": "no_sessions"}
 
-        latest_session_id = sessions[0].get("id")
+        now = datetime.now(timezone.utc)
+        chosen = next(
+            (s for s in sessions if cost_engine.lookup_pricing(str((s.get("model") or {}).get("id") or ""), now)),
+            sessions[0],
+        )
+        latest_session_id = chosen.get("id")
         print(f"[step 10] Tim thay session moi nhat: {latest_session_id}. Tien hanh ingest...")
         trace_ids = opencode_collector.collect(base_url, latest_session_id)
         print(f"[step 10] Da ingest thanh cong trace: {trace_ids}")
 
-        # Tinh phi that toan bo span cho trace vua ingest truoc khi bao cao
+        DB.budgets.update_one(
+            {"workspace_id": "ws_opencode"},
+            {
+                "$setOnInsert": {
+                    "workspace_id": "ws_opencode",
+                    "budget_limit_usd": config.BUDGET_LIMIT_USD,
+                    "current_spend_usd": 0.0,
+                    "cycle_start": None,
+                    "cycle_end": None,
+                    "alert_thresholds": list(config.ALERT_THRESHOLDS),
+                    "triggered": [],
+                    "circuit_breaker_open": False,
+                }
+            },
+            upsert=True,
+        )
+
+        # Tinh phi that va cham worker toan bo span cho trace vua ingest truoc khi bao cao
         cost_engine.process_trace(trace_ids[0])
+        eval_worker.poll_once(batch_filter=trace_ids[0])
         trace_doc = DB.traces.find_one({"_id": trace_ids[0]})
         print(f"[step 10] Trace that: {trace_doc.get('_id')} | Workspace: {trace_doc.get('workspace_id')} | Cost: {trace_doc.get('total_cost_usd'):.5f} USD")
         return {"step": 10, "status": "ingested", "trace_id": trace_ids[0]}

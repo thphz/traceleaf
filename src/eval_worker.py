@@ -72,6 +72,10 @@ def _simulate_latency(span: dict[str, Any], *, seed: int = config.RANDOM_SEED) -
     return delay_s
 
 
+MAX_JEV_PER_POLL = 3
+_jev_budget: int | None = None
+
+
 def evaluate_with_jev(span: dict[str, Any]) -> dict[str, Any] | None:
     """Đánh giá hallucination thực tế bằng TypeSafe Jev-1.14 qua OpenRouter API.
 
@@ -79,22 +83,52 @@ def evaluate_with_jev(span: dict[str, Any]) -> dict[str, Any] | None:
     của kết quả so với input context. Khi không có API key hoặc kết nối lỗi,
     trả về None để tự động fallback về nli_score tất định.
     """
+    global _jev_budget
+    if span.get("span_kind") not in (None, "LLM"):
+        return None
     api_key = os.getenv("OPENROUTER_API_KEY")
     if not api_key:
         return None
-
     io_data = span.get("io") or {}
     inp = io_data.get("input")
     out = io_data.get("output")
     if not inp or not out:
         return None
+    if isinstance(inp, dict) and "messages" in inp and not inp.get("messages"):
+        return None
+    if isinstance(out, dict) and "content" in out and not str(out.get("content") or "").strip():
+        return None
+    if _jev_budget is not None:
+        if _jev_budget <= 0:
+            return None
+        _jev_budget -= 1
 
-    inp_str = json.dumps(inp, ensure_ascii=False) if isinstance(inp, (dict, list)) else str(inp)
-    out_str = json.dumps(out, ensure_ascii=False) if isinstance(out, (dict, list)) else str(out)
+    if isinstance(inp, dict) and isinstance(inp.get("messages"), list):
+        user_parts = [str(m.get("content", "")) for m in inp["messages"] if m.get("role") != "tool"]
+        tool_parts = [str(m.get("content", "")) for m in inp["messages"] if m.get("role") == "tool"]
+        inp_str = "\n".join(user_parts)
+        tools_line = f"Executed Tools in Turn: {'; '.join(tool_parts)}\n" if tool_parts else ""
+    else:
+        inp_str = json.dumps(inp, ensure_ascii=False) if isinstance(inp, (dict, list)) else str(inp)
+        tools_line = ""
+    out_str = (
+        str(out.get("content", ""))
+        if isinstance(out, dict) and "content" in out
+        else (json.dumps(out, ensure_ascii=False) if isinstance(out, (dict, list)) else str(out))
+    )
+    meta = io_data.get("metadata") if isinstance(io_data.get("metadata"), dict) else {}
+    project_id = meta.get("project_id") or ""
+    is_opencode = "opencode" in (span.get("tags") or []) or str(span.get("_id", "")).startswith("oc_")
+    env_prefix = (
+        f"Agent Environment: OpenCode coding agent in workspace repository ({project_id}).\n{tools_line}\n"
+        if is_opencode
+        else tools_line
+    )
 
     state_text = (
-        f"Context / User Input:\n{inp_str[:2500]}\n\n"
-        f"Model Response:\n{out_str[:2500]}"
+        f"{env_prefix}"
+        f"User Input:\n{inp_str[:2500]}\n\n"
+        f"Assistant Response:\n{out_str[:2500]}"
     )
 
     req_body = {
@@ -103,11 +137,14 @@ def evaluate_with_jev(span: dict[str, Any]) -> dict[str, Any] | None:
         "questions": {
             "is_hallucination": {
                 "type": "noul",
-                "instructions": "Determine if the response contradicts or invents facts not supported by the context.",
+                "instructions": (
+                    "Rate the probability that the Model Response is a hallucination that contradicts "
+                    "the Context / User Input or fabricates false technical facts. Acknowledge that the "
+                    "assistant operates inside the user's repository and has system/skill context."
+                ),
             }
         },
     }
-
     req = urllib.request.Request(
         "https://openrouter.ai/api/alpha/decisions",
         data=json.dumps(req_body).encode("utf-8"),
@@ -206,9 +243,11 @@ def process_span(span: dict[str, Any], *, seed: int = config.RANDOM_SEED) -> dic
     if jev_result is not None:
         eval_result = jev_result
         flag = eval_result["flag"]
-        rationale = "Evaluated via TypeSafe Jev-1.14 (System One calibrated decision)"
+        verdict_str = "Hallucination / contradiction detected" if flag else "Faithful to context & workspace"
+        rationale = f"TypeSafe Jev-1.14 (System One): score={eval_result['score']:.2f} — {verdict_str}."
     else:
-        _simulate_latency(span, seed=seed)
+        if is_sim_or_test:
+            _simulate_latency(span, seed=seed)
         score = nli_score(span, seed=seed)
         flag = score >= 0.5
         rationale = judge(span, seed=seed) if should_sample(span, seed=seed) else None
@@ -292,6 +331,7 @@ def _process_claimed(span: dict[str, Any], *, seed: int) -> bool:
 
 def poll_once(batch_filter: str | None = None, *, seed: int = config.RANDOM_SEED) -> int:
     """Quét và xử lý tất cả các span đang pending trong database một lượt."""
+    global _jev_budget
     query: dict[str, Any] = {}
     if batch_filter:
         query["$or"] = [
@@ -300,12 +340,16 @@ def poll_once(batch_filter: str | None = None, *, seed: int = config.RANDOM_SEED
         ]
 
     processed = 0
-    while True:
-        span = _claim(query)
-        if span is None:
-            break
-        if _process_claimed(span, seed=seed):
-            processed += 1
+    _jev_budget = MAX_JEV_PER_POLL
+    try:
+        while True:
+            span = _claim(query)
+            if span is None:
+                break
+            if _process_claimed(span, seed=seed):
+                processed += 1
+    finally:
+        _jev_budget = None
 
     return processed
 

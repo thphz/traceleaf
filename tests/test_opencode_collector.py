@@ -183,3 +183,32 @@ def test_cursor_pagination(fakedb, monkeypatch):
     assert fakedb.spans.count_documents({"trace_id": trace_ids[0]}) == n_llm + n_tool
     ids = [d["_id"] for d in fakedb.spans.docs.values()]
     assert len(ids) == len(set(ids))  # khong trung _id
+
+
+def test_reingest_preserves_cost_and_completed_evaluations(fakedb, apimock):
+    """Re-ingest khong xoa cost_usd, pricing_id, evaluations completed hay total_cost_usd cua trace."""
+    session, _ = apimock
+    trace_id = oc.collect("http://x", session["id"])[0]
+    span_id = "oc_msg_12e233f64001N404zCkt8xJDB0"
+    span = fakedb.spans.find_one({"_id": span_id})
+    span["cost_usd"] = 0.00528
+    span["pricing_id"] = "price_or_glm53flash_202610"
+    span["evaluations"] = {
+        "status": "completed",
+        "hallucination": {"flag": True, "score": 0.85},
+        "reviewed": {"verdict": "confirmed", "note": "checked"},
+    }
+    trace = fakedb.traces.find_one({"_id": trace_id})
+    trace["total_cost_usd"] = 0.00528
+    trace["total_tokens"] = {"input": 167070, "output": 372, "cache_read": 166784, "cache_write": 0, "reasoning": 90}
+    trace["has_hallucination"] = True
+
+    oc.collect("http://x", session["id"])
+    span_after = fakedb.spans.find_one({"_id": span_id})
+    trace_after = fakedb.traces.find_one({"_id": trace_id})
+    assert span_after["cost_usd"] == 0.00528
+    assert span_after["pricing_id"] == "price_or_glm53flash_202610"
+    assert span_after["evaluations"]["status"] == "completed"
+    assert span_after["evaluations"]["reviewed"]["verdict"] == "confirmed"
+    assert trace_after["total_cost_usd"] == 0.00528
+    assert trace_after["has_hallucination"] is True

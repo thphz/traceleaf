@@ -170,6 +170,16 @@ def test_unit_evaluate_with_jev_mocked(monkeypatch):
     assert "ERROR" in rationale_err
 
 
+    tool_span = {
+        "_id": "sp_jev_tool_01",
+        "span_kind": "TOOL",
+        "io": {
+            "input": {"tool_name": "read", "arguments": {"path": "a.py"}},
+            "output": {"result": "print(1)"},
+        },
+    }
+    assert ew.evaluate_with_jev(tool_span) is None
+
 @pytest.mark.parametrize("already_claimed", [True, False])
 def test_stream_opens_before_scan_and_claims_overlapping_insert(monkeypatch, already_claimed):
     events = []

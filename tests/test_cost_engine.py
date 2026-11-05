@@ -284,11 +284,22 @@ def test_c13_lookup_falls_back_to_normalized_id(clean_db):
         "unit": "USD_PER_1M_TOKENS",
         "rates": dict(RATES_Q3),
     })
+    db.model_pricing.insert_one({
+        "_id": f"{PRICE_PFX}vendor",
+        "provider": "test",
+        "model_pattern": "^testvendor/musespark-test-10$",
+        "effective_from": _dt(2026, 1, 1),
+        "effective_to": None,
+        "unit": "USD_PER_1M_TOKENS",
+        "rates": dict(RATES_Q3),
+    })
     try:
         hit = cost_engine.lookup_pricing("musespark-test-9-free", _dt(2026, 10, 20))
         assert hit is not None and hit["_id"] == f"{PRICE_PFX}norm"
+        hit_bare = cost_engine.lookup_pricing("musespark-test-10-free", _dt(2026, 10, 20))
+        assert hit_bare is not None and hit_bare["_id"] == f"{PRICE_PFX}vendor"
     finally:
-        db.model_pricing.delete_many({"_id": f"{PRICE_PFX}norm"})
+        db.model_pricing.delete_many({"_id": {"$in": [f"{PRICE_PFX}norm", f"{PRICE_PFX}vendor"]}})
 
 
 def test_c14_apply_stamps_pricing_id(clean_db):
@@ -367,3 +378,36 @@ def test_concurrent_different_spans_share_trace_and_budget(clean_db):
     assert trace["total_cost_usd"] == 0.5
     assert trace["total_tokens"]["input"] == 200000
     assert db.budgets.find_one({"workspace_id": TEST_WS})["current_spend_usd"] == 0.5
+
+
+def test_process_trace_skips_unpriced_spans_and_evaluates_breaker_once(clean_db, monkeypatch):
+    """process_trace giu cost_usd=None cho span thieu gia va chi goi breaker_reason 1 lan."""
+    from src import budget_alert
+
+    db = clean_db
+    at = _dt(2026, 10, 6)
+    tid, s_priced = _mk_trace_span(db, "pt_priced", at, {"input_tokens": 1000, "output_tokens": 200})
+    other_tid, s_unpriced = _mk_trace_span(
+        db, "pt_unpriced", at, {"input_tokens": 500, "output_tokens": 100}, model="unpriced-router-model"
+    )
+    db.spans.update_one({"_id": s_unpriced}, {"$set": {"trace_id": tid}})
+    db.traces.delete_one({"_id": other_tid})
+
+    breaker_calls: list[str] = []
+    orig_breaker = budget_alert.breaker_reason
+
+    def counting_breaker(trace_id: str):
+        breaker_calls.append(trace_id)
+        return orig_breaker(trace_id)
+
+    monkeypatch.setattr(budget_alert, "breaker_reason", counting_breaker)
+    res = cost_engine.process_trace(tid)
+    assert res["spans"] == 2
+    assert res["total_cost_usd"] == pytest.approx(0.0045, abs=1e-6)
+    assert db.spans.find_one({"_id": s_priced})["cost_usd"] == pytest.approx(0.0045, abs=1e-6)
+    assert db.spans.find_one({"_id": s_unpriced})["cost_usd"] is None
+    assert breaker_calls == [tid]
+
+    # Goi lai process_trace khi span da tinh phi khong nhan doi spend
+    cost_engine.process_trace(tid)
+    assert db.budgets.find_one({"workspace_id": TEST_WS})["current_spend_usd"] == pytest.approx(0.0045, abs=1e-6)

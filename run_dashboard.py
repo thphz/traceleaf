@@ -87,10 +87,12 @@ def start_own_serve(base_url: str, port: int, timeout_s: float = 30.0) -> tuple[
     log_path = Path(__file__).resolve().parent / "results" / "serve.log"
     log_path.parent.mkdir(parents=True, exist_ok=True)
     passwords: queue.Queue[str] = queue.Queue()
+    child_env = {k: v for k, v in os.environ.items() if k != "OPENCODE_SERVER_PASSWORD"}
     proc = subprocess.Popen(
         _serve_cmd(port),
         stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
         text=True, encoding="utf-8", errors="replace", bufsize=1,
+        env=child_env,
     )
     def read_output() -> None:
         with open(log_path, "w", encoding="utf-8", errors="replace") as log:

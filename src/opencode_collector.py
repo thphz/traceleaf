@@ -171,6 +171,8 @@ def _build_llm_span(
     trace_id: str,
     message: dict[str, Any],
     user_text: str,
+    tool_messages: list[dict[str, Any]] | None = None,
+    project_id: str | None = None,
 ) -> dict[str, Any]:
     """1 message assistant -> 1 span LLM chat."""
     model = message.get("model", {}) or {}
@@ -201,14 +203,22 @@ def _build_llm_span(
         "usage": _map_usage(message.get("tokens", {}) or {}),
         "cost_usd": None,
         "io": {
-            "input": {"messages": ([{"role": "user", "content": user_text}] if user_text else [])},
+            "input": {
+                "messages": (
+                    ([{"role": "user", "content": user_text}] if user_text else [])
+                    + list(tool_messages or [])
+                )
+            },
             "output": {
                 "finish_reasons": [message.get("finish", "stop")],
                 "content": _text_of(content),
                 "tool_calls": tool_names,
             },
             # Cost OpenCode tu tinh, P3/demo 10 doi chieu sau
-            "metadata": {"opencode_reported_cost": message.get("cost")},
+            "metadata": {
+                "opencode_reported_cost": message.get("cost"),
+                **({"project_id": project_id} if project_id else {}),
+            },
         },
         "evaluations": {"status": "pending"},
         "status": {"code": "OK"},
@@ -262,12 +272,14 @@ def _build_trace(
 ) -> tuple[dict[str, Any], list[dict[str, Any]]]:
     """1 session -> 1 trace + spans LLM/TOOL; totals 0 theo D6 de cost_engine $inc."""
     location = session.get("location", {}) or {}
+    project_id = str(location.get("directory", session.get("projectID", "unknown")))
     stime = session.get("time", {}) or {}
     start_time = _millis_to_dt(stime.get("created"))
     end_time = _millis_to_dt(stime.get("updated", stime.get("created")))
     first_llm: str | None = None
     spans: list[dict[str, Any]] = []
     last_user_text = ""
+    turn_tool_messages: list[dict[str, Any]] = []
 
     for msg in messages:
         mtype = msg.get("type", "")
@@ -276,21 +288,28 @@ def _build_trace(
             text = msg.get("text", "") or _text_of(msg.get("content", []) or [])
             if text:
                 last_user_text = text
+            turn_tool_messages = []
             continue
         if mtype != "assistant":
             continue
         span_id = f"oc_{msg.get('id', 'unknown')}"
         if first_llm is None:
             first_llm = span_id
-        llm = _build_llm_span(span_id, trace_id, msg, last_user_text)
-        last_user_text = ""
+        llm = _build_llm_span(span_id, trace_id, msg, last_user_text, turn_tool_messages, project_id)
         spans.append(llm)
         for part in msg.get("content", []) or []:
             if part.get("type") != "tool":
                 continue
             call_id = str(part.get("id", part.get("callID", "tool")))
-            spans.append(_build_tool_span(f"{span_id}_{call_id}", trace_id, span_id, llm["start_time"], part))
-
+            tool_span = _build_tool_span(f"{span_id}_{call_id}", trace_id, span_id, llm["start_time"], part)
+            spans.append(tool_span)
+            t_name = str(part.get("name", "tool"))
+            t_args = (part.get("state") or {}).get("input", {})
+            t_out = str((part.get("state") or {}).get("output", "") or "")[:600]
+            summary = f"{t_name}({json.dumps(t_args, ensure_ascii=False)})"
+            if t_out:
+                summary += f" -> {t_out}"
+            turn_tool_messages.append({"role": "tool", "content": summary})
     if spans:
         start_time = min(s["start_time"] for s in spans)
         end_time = max(s["end_time"] for s in spans)
@@ -339,7 +358,40 @@ def collect(base_url: str, session_id: str | None = None) -> list[str]:
     trace_id = f"tr_oc_{session_id}"
     messages = _get_messages(base_url, session_id)
     trace, spans = _build_trace(session, messages, trace_id)
+    existing_trace = DB.traces.find_one({"_id": trace_id})
+    if existing_trace:
+        trace["total_tokens"] = existing_trace.get("total_tokens", trace["total_tokens"])
+        trace["total_cost_usd"] = existing_trace.get("total_cost_usd", trace["total_cost_usd"])
+        trace["has_hallucination"] = bool(existing_trace.get("has_hallucination", False))
 
+    if spans:
+        if hasattr(DB.spans, "find"):
+            existing_spans = {d["_id"]: d for d in DB.spans.find({"trace_id": trace_id})}
+        else:
+            existing_spans = {
+                s["_id"]: d
+                for s in spans
+                if (d := DB.spans.find_one({"_id": s["_id"]})) is not None
+            }
+        for s in spans:
+            old = existing_spans.get(s["_id"])
+            if not old:
+                continue
+            if (
+                isinstance(old.get("cost_usd"), (int, float))
+                and old.get("usage") == s.get("usage")
+                and old.get("model_config") == s.get("model_config")
+            ):
+                s["cost_usd"] = old["cost_usd"]
+                if "pricing_id" in old:
+                    s["pricing_id"] = old["pricing_id"]
+            if (old.get("evaluations") or {}).get("status") == "completed" and old.get("io") == s.get("io"):
+                s["evaluations"] = old["evaluations"]
+
+        trace["has_hallucination"] = any(
+            bool(((s.get("evaluations") or {}).get("hallucination") or {}).get("flag"))
+            for s in spans
+        )
     DB.traces.replace_one({"_id": trace_id}, trace, upsert=True)
     if spans:
         # Ghi hang loat theo quy uoc §10.2 — idempotent nho _id oc_*

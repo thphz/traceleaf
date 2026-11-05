@@ -707,7 +707,7 @@ let _currentSpans = [];
 let _activeSpan = null;
 let _currentTab = "io";
 
-async function openTrace(id) {
+async function openTrace(id, targetSpanId = null, targetTab = null) {
   const ov = $("waterfallOverlay");
   if (!ov) return;
   ov.style.display = "flex";
@@ -724,7 +724,13 @@ async function openTrace(id) {
     }
     _currentTrace = d.trace;
     _currentSpans = d.spans || [];
-    renderWaterfall(_currentTrace, _currentSpans);
+    if (targetTab) {
+      _currentTab = targetTab;
+      document.querySelectorAll("#inspectorTabs .tab-btn").forEach((x) => {
+        x.classList.toggle("active", x.dataset.tab === targetTab);
+      });
+    }
+    renderWaterfall(_currentTrace, _currentSpans, targetSpanId);
     history.replaceState(null, null, `#trace/${encodeURIComponent(id)}`);
   } catch (err) {
     showToast("Lỗi tải trace: " + err.message, "error");
@@ -777,12 +783,13 @@ function setupWaterfallScaleControls() {
 }
 setupWaterfallScaleControls();
 
-function renderWaterfall(trace, spans) {
+function renderWaterfall(trace, spans, targetSpanId = null) {
   $("wfTraceId").textContent = trace._id;
   $("wfStatusBadge").textContent = (trace.status || "OK").toUpperCase();
   $("wfStatusBadge").className = `badge ${trace.status === "success" || trace.status === "OK" ? "badge-success" : "badge-danger"}`;
   $("wfWorkspace").textContent = trace.workspace_id || "-";
-  $("wfDuration").textContent = (trace.duration_ms || 0).toLocaleString() + " ms";
+  const durMs = trace.duration_ms || 0;
+  $("wfDuration").textContent = durMs >= 1000 ? `${(durMs / 1000).toFixed(2)}s (${durMs} ms)` : `${durMs} ms`;
   $("wfCost").textContent = "$" + fmt$(trace.total_cost_usd);
   $("wfSpanCount").textContent = spans.length;
 
@@ -842,7 +849,7 @@ function renderWaterfall(trace, spans) {
         <span class="wf-span-idx">#${idx + 1}</span>
         <div class="wf-span-info" style="padding-left: ${depthIndent}px;">
           ${kindPill(s.span_kind)}
-          <span class="wf-span-name" title="${s._id}">${s.operation_name || s._id}</span>
+          <span class="wf-span-name" title="${escapeHtml(s.name || s._id)}">${escapeHtml(s.span_kind === "TOOL" && s.name && s.name !== s.operation_name ? `${s.operation_name} (${s.name})` : s.operation_name || s.name || s._id)}</span>
           ${hasHal ? '<span class="badge badge-danger" title="Phát hiện ảo giác">⚑</span>' : ""}
         </div>
         <div class="wf-gantt-track">
@@ -868,9 +875,19 @@ function renderWaterfall(trace, spans) {
     });
   });
 
-  // Automatically select first span
+  // Select targetSpanId if provided, else first LLM span with text content, else first span
   if (spans.length > 0) {
-    const firstRow = document.querySelector('.wf-span-row[data-idx="0"]');
+    let targetIdx = 0;
+    if (targetSpanId) {
+      const foundIdx = spans.findIndex((s) => s._id === targetSpanId);
+      if (foundIdx >= 0) targetIdx = foundIdx;
+    } else {
+      const llmWithTextIdx = spans.findIndex(
+        (s) => s.span_kind === "LLM" && s.io && s.io.output && String(s.io.output.content || "").trim().length > 0
+      );
+      if (llmWithTextIdx >= 0) targetIdx = llmWithTextIdx;
+    }
+    const firstRow = document.querySelector(`.wf-span-row[data-idx="${targetIdx}"]`);
     if (firstRow) firstRow.click();
   }
 
@@ -1217,15 +1234,31 @@ function renderIoChat(span) {
 
             ${toolCalls
               .map((tc) => {
-                const fn = tc.function || tc;
-                const args = typeof fn.arguments === "string" ? fn.arguments : JSON.stringify(fn.arguments, null, 2);
+                const isStr = typeof tc === "string";
+                const fn = isStr ? { name: tc } : tc.function || tc || {};
+                const toolName = fn.name || tc.name || (isStr ? tc : "tool");
+                let rawArgs = fn.arguments !== undefined ? fn.arguments : tc.arguments;
+                if (rawArgs === undefined && Array.isArray(_currentSpans)) {
+                  const childTool = _currentSpans.find(
+                    (s) => s.parent_span_id === span._id && s.span_kind === "TOOL" && (s.name === toolName || !toolName)
+                  );
+                  if (childTool && childTool.io && childTool.io.input) {
+                    rawArgs = childTool.io.input.arguments ?? childTool.io.input;
+                  }
+                }
+                const args =
+                  rawArgs === undefined || rawArgs === null
+                    ? ""
+                    : typeof rawArgs === "string"
+                      ? rawArgs
+                      : JSON.stringify(rawArgs, null, 2);
                 return `
                 <div class="tool-call-card">
                   <div class="tool-call-title">
                     <i data-lucide="terminal"></i>
-                    <span>Gọi công cụ: <b>${escapeHtml(fn.name || tc.name || "function")}</b></span>
+                    <span>Gọi công cụ: <b>${escapeHtml(toolName)}</b></span>
                   </div>
-                  <div class="tool-call-args">${escapeHtml(args)}</div>
+                  ${args ? `<div class="tool-call-args">${escapeHtml(args)}</div>` : ""}
                 </div>
               `;
               })
@@ -1320,7 +1353,7 @@ async function loadHal() {
               return `
               <tr>
                 <td>
-                  <a href="#" class="mono font-semibold" style="color:var(--primary);" data-open-trace="${s.trace_id}">${s._id}</a>
+                  <a href="#" class="mono font-semibold" style="color:var(--primary);" data-open-trace="${s.trace_id}" data-open-span="${s._id}">${s._id}</a>
                   <div style="font-size:12px; color:var(--muted); margin-top:4px; max-width:320px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap;">
                     ${escapeHtml(snippet.slice(0, 80))}…
                   </div>
@@ -1343,7 +1376,7 @@ async function loadHal() {
     document.querySelectorAll("#halBox [data-open-trace]").forEach((a) =>
       a.addEventListener("click", (e) => {
         e.preventDefault();
-        openTrace(a.dataset.openTrace);
+        openTrace(a.dataset.openTrace, a.dataset.openSpan || null, "quality");
       })
     );
 
