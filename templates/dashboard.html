@@ -61,6 +61,9 @@
         <span>Trực tiếp</span>
         <span class="live-pulse-dot" id="liveNavDot"></span>
       </button>
+      <button data-page="agentops" title="Agent Ops">
+        <i data-lucide="bot" class="nav-icon"></i><span>Agent Ops</span>
+      </button>
     </nav>
 
     <div class="side-foot">
@@ -103,6 +106,17 @@
     </header>
 
     <main class="content-container">
+      <section class="page" id="page-agentops">
+        <div class="page-title-bar"><div><h1 class="page-title">Agent Ops</h1>
+          <p class="page-desc">30 ngày gần nhất (UTC). Equivalent cost dùng giá giả định, không phải hóa đơn thực.</p></div>
+          <button class="btn btn-outline btn-sm" id="agentopsRefresh">Làm mới</button></div>
+        <p id="agentopsStatus" role="status"></p>
+        <div class="kpi-grid" id="agentopsKpis"></div>
+        <div class="card"><div class="card-header"><h3 class="card-title">Tokens & equivalent cost theo tuần ISO</h3></div><div class="table-wrap" id="agentopsWeekly"></div></div>
+        <div class="card"><div class="card-header"><h3 class="card-title">Độ trễ theo agent (ms)</h3></div><div class="table-wrap" id="agentopsLatency"></div></div>
+        <div class="card"><div class="card-header"><h3 class="card-title">Trạng thái & tỷ lệ lỗi theo agent</h3></div><div class="table-wrap" id="agentopsErrors"></div></div>
+        <div class="card"><div class="card-header"><h3 class="card-title">Tác vụ mỗi ngày theo dự án</h3></div><div class="table-wrap" id="agentopsDaily"></div></div>
+      </section>
       <!-- 1. OVERVIEW PAGE -->
       <section class="page active" id="page-overview">
         <div class="page-title-bar">
@@ -675,6 +689,6 @@
 <!-- Toast Notifications Container -->
 <div class="toast-container" id="toastBox"></div>
 
-<script src="/static/dashboard.js?v=8"></script>
+<script src="/static/dashboard.js?v=9"></script>
 </body>
 </html>

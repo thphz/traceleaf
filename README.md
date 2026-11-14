@@ -164,6 +164,7 @@ traceleaf/
 │   ├── 00_reset.js              # drop database (P1)
 │   ├── 01_collections.js        # createCollection + $jsonSchema (P1)
 │   ├── 03_seed.js               # model_pricing 2 kỳ + giá glm-5.3-flash (P2b) + 4 giá openrouter (15/10) + budget 5 USD + trace tĩnh
+│   ├── 10_agentops.js           # tích hợp Agent Ops tùy chọn, không reset dữ liệu
 │   └── 02_indexes.js            # compound + partial + TTL (P5, ĐÃ CÓ)
 ├── src/
 │   ├── __init__.py              # package marker (P2)
@@ -188,12 +189,15 @@ traceleaf/
 │   ├── test_cost_engine.py      # 4 case (P3)
 │   ├── test_eval_worker.py      # NLI deterministic + live Jev-1.14 (P4b, ĐÃ CÓ)
 │   ├── test_dashboard.py        # API + SSE + NoSQL engine stats/explain (P7, ĐÃ CÓ)
+│   ├── test_agentops.py         # API Agent Ops, fixture bộ nhớ
 │   ├── test_dashboard_regressions.py # retry ingest và sandbox
 │   ├── test_run_dashboard.py    # timeout và dừng tiến trình
 │   └── test_budget_alert.py     # ngưỡng 50/80/100 + breaker + semantic loop Jev (P4a, ĐÃ CÓ)
 ├── results/                     # kết quả chạy phục vụ báo cáo (P5-P6)
 └── docs/                        # nghiên cứu, kế hoạch, đề cương
 ```
+
+> Bổ sung 15/11/2026: Agent Ops — script MongoDB an toàn, API thống kê, trang thứ 8 và test không cần DB.
 
 > Trạng thái hiện tại (W2–W4): Hoàn thành toàn bộ code P0–P7 (15/10/2026). P1 xong; P2b xong (`opencode_collector.py`, OpenCode v2.0.26, `model_pricing.countDocuments() = 7`, live 155 spans tag `opencode`). P2 xong (`--traces 200` trên MongoDB thật: 803 spans, ca `agent_loop` đúng 60 span, deterministic). P4a xong (`src/budget_alert.py` + 10 tests pass trên MongoDB thật, 3 mốc cảnh báo không lặp, circuit breaker ngắt theo span count/burn rate và ngắt sớm semantic loop qua TypeSafe Jev-1.14, xong 13/10-15/10). P3 xong 15/10 (`src/cost_engine.py` + `tests/test_cost_engine.py`: pass 19/19 trên MongoDB thật, C1 = 0.00753; hook `charge()` đã nối P4a; `ws_test_p3` sạch, `ws_banking` nguyên vẹn). P4b xong 15/10 (`src/eval_worker.py` + `tests/test_eval_worker.py`: pass 15/15 trên MongoDB thật, span `pending→completed`, trace cha `has_hallucination:true`, tích hợp TypeSafe Jev-1.14). P5 xong 15/10 (`mongo/02_indexes.js`, `pipelines/model_report.js`, `pipelines/trace_tree.js`, explain before/after chứng minh `totalDocsExamined` giảm rõ rệt, kết quả lưu `results/*.sample.json`). P6 xong 15/10 (`run_demo.py` chạy trọn 10 bước, checklist bước 9 PASS liên tiếp 3 lần). P7 xong 15/10 (dashboard Flask + SSE realtime 7 trang: Overview/Traces/Ảo giác/Ngân sách/Bảng giá/Tối ưu NoSQL/Trực tiếp, API đọc + ghi hạn chế có xác nhận). Toàn bộ 76 unit/integration tests pass.
 
@@ -293,7 +297,7 @@ python run_demo.py --step 3   # chạy riêng bước 3 để debug
 .venv\Scripts\python -m src.dashboard --port 5000   # mở http://127.0.0.1:5000
 ```
 
-7 trang:
+8 trang (7 trang P7 và Agent Ops bổ sung):
 1. **Tổng quan** — 6 KPI cards, 4 biểu đồ Chart.js (P50/P95/P99 latency, tokens composition, workload LLM vs Tool, chi phí model), quản trị ngân sách đa workspace, thước đo Trust Score.
 2. **Traces** — Waterfall Gantt Chart (Smart Scale / Real time), Split Inspector 4 tabs (I/O, Tokens & Chi phí công thức 4.1–4.4, Ảo giác, Raw JSON).
 3. **Ảo giác** — Hàng đợi span bị gắn cờ bởi NLI / TypeSafe Jev-1.14 kèm thẩm định Người dùng (Đúng / Sai).
@@ -311,6 +315,37 @@ $env:OPENCODE_SERVER_PASSWORD="<password trong log serve>"
 ```
 
  ingestion tự tạo budget `ws_opencode`, tính cost, chấm worker và đối chiếu với số OpenCode tự báo. DB hiện tại đã xóa dữ liệu demo — chạy lại `python run_demo.py` để khôi phục khi cần.
+
+---
+
+
+## Agent Ops integration
+
+Tích hợp bổ sung cho bot ngoài `agent-ops`: giữ nguyên `traces`, `spans`, validators và demo P0–P7.
+Sau khi khởi tạo DB, áp dụng vào **đúng DB trong URI** (ví dụ URI có `/traceleaf?replicaSet=rs0`):
+
+```bash
+mongosh "$MONGO_URI" mongo/10_agentops.js
+python -m src.dashboard --port 5000
+```
+
+Mở `http://127.0.0.1:5000/#agentops` → **Agent Ops** (trang thứ 8), bấm **Làm mới** để lấy dữ liệu mới.
+Dashboard vẫn bind `127.0.0.1` mặc định. Script chạy lại an toàn: tạo `tasks`, `llm_calls`,
+`routing_decisions` nếu thiếu; thêm 6 index đơn và tối đa 3 dòng giá theo provider + model_pattern,
+không ghi đè giá sẵn có. `routing_decisions` dành cho bot, chưa có schema/index bổ sung.
+Giá **FAKE PLACEHOLDER** chỉ phục vụ equivalent cost, cần Vinh thay bằng giá thật; tổng giá có thể
+là 10 sau tích hợp (demo gốc vẫn seed 7). `03_seed.js` xóa bảng giá theo hành vi demo cũ;
+nếu chạy lại demo/seed, áp dụng lại `10_agentops.js` sau đó, không reset DB đang dùng cho bot.
+
+`GET /api/agentops?days=30` nhận 1–3650 ngày, mặc định 30. Cửa sổ UTC tính theo
+`tasks.created_at` và `llm_calls.at`, loại dữ liệu tương lai. First-pass = số tác vụ approved
+với rounds=1 / số tác vụ có quyết định approved hoặc rejected; tỷ lệ trả về 0–1.
+Avg rounds tính trên mọi tác vụ trong cửa sổ. Tokens/cost cộng trực tiếp từ `llm_calls`
+(không tính lại từ spans), nhóm tuần ISO `%G-W%V`; tác vụ nhóm ngày UTC và project.
+Latency p50/p95 nội suy tuyến tính trong Python, bỏ latency thiếu; lỗi là mọi status khác `ok`
+chia tổng calls mỗi agent. Không có dữ liệu trả 0 hoặc danh sách rỗng.
+
+Kiểm thử độc lập MongoDB: `pytest tests/test_agentops.py -q`.
 
 ---
 

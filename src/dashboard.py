@@ -9,7 +9,7 @@ POST /api/review (annotated review) va POST /api/breaker/reset.
 from __future__ import annotations
 
 import argparse
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 import json
 import os
 import sys
@@ -201,6 +201,86 @@ def index():
 @app.get("/api/overview")
 def api_overview():
     return jsonify(_jsonable(_overview()))
+
+
+@app.get("/api/agentops")
+def api_agentops():
+    """Thong ke Agent Ops theo cua so UTC; phan vi noi suy tuyen tinh."""
+    try:
+        days = int(request.args.get("days", "30"))
+        if not 1 <= days <= 3650:
+            raise ValueError
+    except ValueError:
+        return jsonify({"error": "days must be an integer between 1 and 3650"}), 400
+    now = datetime.now(timezone.utc)
+    since = now - timedelta(days=days)
+    window = {"$gte": since, "$lte": now}
+    summary = list(DB.tasks.aggregate([
+        {"$match": {"created_at": window}},
+        {"$group": {
+            "_id": None, "tasks_total": {"$sum": 1},
+            "avg_rounds": {"$avg": "$rounds"},
+            "decisions": {"$sum": {"$cond": [
+                {"$in": ["$approval.decision", ["approved", "rejected"]]}, 1, 0]}},
+            "first_pass": {"$sum": {"$cond": [{"$and": [
+                {"$eq": ["$approval.decision", "approved"]},
+                {"$eq": ["$rounds", 1]}]}, 1, 0]}},
+        }},
+    ]))
+    stats = summary[0] if summary else {}
+    weekly = list(DB.llm_calls.aggregate([
+        {"$match": {"at": window}},
+        {"$group": {"_id": {"$dateToString": {"format": "%G-W%V", "date": "$at", "timezone": "UTC"}},
+                    **{key: {"$sum": "$" + key} for key in
+                       ("tokens_in", "tokens_out", "tokens_cached", "equiv_cost_usd")}}},
+        {"$sort": {"_id": 1}},
+    ]))
+    for row in weekly:
+        row["week"] = row.pop("_id")
+        row["equiv_cost_usd"] = round(row["equiv_cost_usd"], 5)
+    daily = list(DB.tasks.aggregate([
+        {"$match": {"created_at": window}},
+        {"$group": {"_id": {
+            "day": {"$dateToString": {"format": "%Y-%m-%d", "date": "$created_at", "timezone": "UTC"}},
+            "project": "$project"}, "count": {"$sum": 1}}},
+        {"$sort": {"_id.day": 1, "_id.project": 1}},
+    ]))
+    agents = {}
+    for call in DB.llm_calls.find({"at": window}, {"agent": 1, "status": 1, "latency_ms": 1}):
+        agent = call.get("agent") or "unknown"
+        bucket = agents.setdefault(agent, {"latencies": [], "counts": {}})
+        status = call.get("status") or "error"
+        bucket["counts"][status] = bucket["counts"].get(status, 0) + 1
+        latency = call.get("latency_ms")
+        if isinstance(latency, (int, float)) and latency >= 0:
+            bucket["latencies"].append(latency)
+
+    def percentile(values, fraction):
+        if not values:
+            return 0
+        position = (len(values) - 1) * fraction
+        lower = int(position)
+        upper = min(lower + 1, len(values) - 1)
+        return values[lower] + (values[upper] - values[lower]) * (position - lower)
+
+    latency_rows, error_rows = [], []
+    for agent, bucket in sorted(agents.items()):
+        values = sorted(bucket["latencies"])
+        latency_rows.append({"agent": agent, "p50": percentile(values, .5), "p95": percentile(values, .95)})
+        counts = {status: bucket["counts"].get(status, 0)
+                  for status in ("ok", "quota", "auth", "timeout", "error")}
+        counts.update(bucket["counts"])
+        total = sum(counts.values())
+        error_rows.append({"agent": agent, "counts": counts,
+                           "error_rate": (total - counts["ok"]) / total if total else 0})
+    decisions = stats.get("decisions", 0)
+    return jsonify({
+        "first_pass_approval_rate": stats.get("first_pass", 0) / decisions if decisions else 0,
+        "avg_rounds": stats.get("avg_rounds") or 0,
+        "tasks_total": stats.get("tasks_total", 0), "weekly": weekly,
+        "latency_by_agent": latency_rows, "errors_by_agent": error_rows,
+        "tasks_per_day": [{**row["_id"], "count": row["count"]} for row in daily],
+    })
 
 
 @app.get("/api/traces")

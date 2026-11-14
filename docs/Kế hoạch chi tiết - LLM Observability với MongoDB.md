@@ -255,6 +255,7 @@ traceleaf/
 │   ├── 01_collections.js        # createCollection + $jsonSchema
 │   ├── 02_indexes.js            # compound + partial + TTL (P5, ĐÃ CÓ)
 │   └── 03_seed.js               # model_pricing + dữ liệu mẫu banking agent
+│   ├── 10_agentops.js           # tích hợp Agent Ops tùy chọn, không reset dữ liệu
 ├── src/
 │   ├── __init__.py              # package marker (P2)
 │   ├── config.py                # đọc .env, hằng số ngưỡng
@@ -278,6 +279,7 @@ traceleaf/
 │   ├── test_cost_engine.py      # 4 case công thức (C1 = 0.00753) (P3, ĐÃ CÓ)
 │   ├── test_eval_worker.py        # NLI deterministic + live Jev-1.14 (P4b, ĐÃ CÓ)
 │   ├── test_dashboard.py          # API + SSE + NoSQL engine stats/explain (P7, ĐÃ CÓ)
+│   ├── test_agentops.py         # API Agent Ops, fixture bộ nhớ
 │   ├── test_dashboard_regressions.py
 │   ├── test_run_dashboard.py
 │   └── test_budget_alert.py     # ngưỡng 50/80/100 + breaker + semantic loop Jev (P4a, ĐÃ CÓ)
@@ -363,3 +365,9 @@ Nguyên tắc làm việc: mỗi tuần mỗi người nộp phần việc trư�
 | 4 | 29/10–04/11 | Báo cáo đề tài + slide thuyết trình | Chương 6–7 + tổng hợp | ☐ |
 
 > **Lưu ý đồng bộ với đề cương:** Bảng 5 trong file đề cương hiện là lịch 4 tuần (08/10–04/11/2026) nhưng câu dẫn nhập mục 7.1 vẫn còn ghi "sáu tuần, từ 13/10 đến 23/11/2026" — cần sửa câu này lại cho khớp trước khi nộp.
+
+### Bổ sung Agent Ops (15/11/2026)
+
+- [x] Tích hợp ngoài P0–P7: `mongo/10_agentops.js`, API `/api/agentops?days=30`, trang Agent Ops thứ 8, test `tests/test_agentops.py` không cần MongoDB.
+- Ba collection bổ sung không validator: `tasks`, `llm_calls`, `routing_decisions`; không thay đổi 4 validator P1 hay `alerts` runtime. Index bổ sung chỉ cho tasks/llm_calls, giữ nguyên 5 index P5.
+- Giá tương đương là placeholder giả; seed demo gốc vẫn 7, sau tích hợp có thể 10. Xem mục **Agent Ops integration** trong README để áp dụng, quy ước thống kê UTC và lưu ý seed/reset.

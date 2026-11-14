@@ -85,6 +85,7 @@ const PAGE_TITLES = {
   pricing: "Bảng giá & Mô phỏng",
   nosql: "Tối ưu hóa MongoDB & Phân tích NoSQL",
   live: "Phiên trực tiếp OpenCode",
+  agentops: "Agent Ops",
 };
 
 function switchPage(page, updateHash = true) {
@@ -121,7 +122,7 @@ function handleHashChange() {
     openTrace(traceId);
     return;
   }
-  if (["overview", "traces", "hal", "budget", "pricing", "nosql", "live"].includes(hash)) {
+  if (["overview", "traces", "hal", "budget", "pricing", "nosql", "live", "agentops"].includes(hash)) {
     switchPage(hash, false);
   } else {
     switchPage("overview", false);
@@ -2239,6 +2240,64 @@ if ($("btnTestValidation")) {
   $("btnTestValidation").addEventListener("click", testSchemaValidation);
 }
 
+// --- Agent Ops ---
+function agentopsTable(id, headers, rows) {
+  const table = document.createElement("table");
+  const head = table.createTHead().insertRow();
+  headers.forEach((label) => {
+    const cell = document.createElement("th");
+    cell.textContent = label;
+    head.appendChild(cell);
+  });
+  const body = table.createTBody();
+  rows.forEach((values) => {
+    const row = body.insertRow();
+    values.forEach((value) => { row.insertCell().textContent = value ?? "-"; });
+  });
+  if (!rows.length) {
+    const cell = body.insertRow().insertCell();
+    cell.colSpan = headers.length;
+    cell.textContent = "Chưa có dữ liệu";
+  }
+  $(id).replaceChildren(table);
+}
+
+async function loadAgentOps() {
+  try {
+    const response = await fetch("/api/agentops?days=30");
+    if (!response.ok) throw new Error(`HTTP ${response.status}`);
+    const d = await response.json();
+    $("agentopsStatus").textContent = "";
+    $("agentopsKpis").replaceChildren();
+    [["Duyệt ngay vòng đầu", (d.first_pass_approval_rate * 100).toFixed(1) + "%"],
+     ["Số vòng trung bình", Number(d.avg_rounds).toFixed(2)],
+     ["Tổng tác vụ", d.tasks_total]].forEach(([label, value]) => {
+      const card = document.createElement("div");
+      card.className = "kpi-card";
+      const title = document.createElement("div");
+      title.className = "kpi-title";
+      title.textContent = label;
+      const number = document.createElement("div");
+      number.className = "kpi-value";
+      number.textContent = value;
+      card.append(title, number);
+      $("agentopsKpis").appendChild(card);
+    });
+    agentopsTable("agentopsWeekly", ["Tuần", "Input", "Output", "Cached", "Equivalent USD"],
+      d.weekly.map(r => [r.week, r.tokens_in, r.tokens_out, r.tokens_cached, fmt$(r.equiv_cost_usd)]));
+    agentopsTable("agentopsLatency", ["Agent", "P50 (ms)", "P95 (ms)"],
+      d.latency_by_agent.map(r => [r.agent, r.p50.toFixed(1), r.p95.toFixed(1)]));
+    agentopsTable("agentopsErrors", ["Agent", "OK", "Quota", "Auth", "Timeout", "Error", "Tỷ lệ lỗi"],
+      d.errors_by_agent.map(r => [r.agent, r.counts.ok, r.counts.quota, r.counts.auth,
+        r.counts.timeout, r.counts.error, (r.error_rate * 100).toFixed(1) + "%"]));
+    agentopsTable("agentopsDaily", ["Ngày UTC", "Dự án", "Tác vụ"],
+      d.tasks_per_day.map(r => [r.day, r.project, r.count]));
+  } catch (err) {
+    $("agentopsStatus").textContent = "Không tải được Agent Ops: " + err.message;
+  }
+}
+$("agentopsRefresh").addEventListener("click", loadAgentOps);
+
 // --- Page Loader Dispatcher ---
 function loadPage(p) {
   const loaders = {
@@ -2249,6 +2308,7 @@ function loadPage(p) {
     pricing: loadPricing,
     nosql: loadNoSql,
     live: loadLive,
+    agentops: loadAgentOps,
   };
   if (loaders[p]) loaders[p]();
 }

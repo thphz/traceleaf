@@ -88,6 +88,7 @@ traceleaf/
 │   ├── 00_reset.js              # drop database (Phase 1)
 │   ├── 01_collections.js        # createCollection + $jsonSchema (Phase 1)
 │   ├── 03_seed.js               # model_pricing (2 kỳ giá + glm-5.3-flash từ P2b + 4 giá openrouter 15/10) + budgets + trace tĩnh (Phase 1)
+│   ├── 10_agentops.js           # tích hợp Agent Ops tùy chọn, không reset dữ liệu
 │   └── 02_indexes.js            # compound + partial + TTL (Phase 5, ĐÃ CÓ)
 ├── src/
 │   ├── __init__.py              # package marker (Phase 2)
@@ -112,6 +113,7 @@ traceleaf/
 │   ├── test_cost_engine.py      (Phase 3, ĐÃ CÓ)
 │   ├── test_eval_worker.py      (Phase 4b, ĐÃ CÓ)
 │   ├── test_dashboard.py        (Phase 7, ĐÃ CÓ)
+│   ├── test_agentops.py         # API Agent Ops, fixture bộ nhớ
 │   ├── test_dashboard_regressions.py
 │   ├── test_run_dashboard.py
 │   └── test_budget_alert.py     (Phase 4, ĐÃ CÓ)
@@ -462,3 +464,9 @@ Ràng buộc bắt buộc tại các "mối nối":
 | NLI mock quá "giả" khi thuyết trình bị hỏi | P6 | NLI giờ chấm trên **nội dung thật** từ OpenCode (không còn text giả hoàn toàn); thay model thật chỉ đổi 1 hàm `nli_score` |
 | OpenCode server không chạy / API đổi giữa phiên bản | P2b | Pin phiên bản; đối chiếu OpenAPI `/doc` trước khi viết; fallback: simulator (đã có sẵn) |
 | Model OpenCode dùng chưa có trong `model_pricing` | P2b | Seed thêm dòng giá từ biểu phí nhà cung cấp; nếu thiếu → chỉ đối chiếu token, bỏ đối chiếu cost |
+
+### Bổ sung Agent Ops (15/11/2026)
+
+- [x] Tích hợp ngoài P0–P7: `mongo/10_agentops.js`, API `/api/agentops?days=30`, trang Agent Ops thứ 8, test `tests/test_agentops.py` không cần MongoDB.
+- Ba collection bổ sung không validator: `tasks`, `llm_calls`, `routing_decisions`; không thay đổi 4 validator P1 hay `alerts` runtime. Index bổ sung chỉ cho tasks/llm_calls, giữ nguyên 5 index P5.
+- Giá tương đương là placeholder giả; seed demo gốc vẫn 7, sau tích hợp có thể 10. Xem mục **Agent Ops integration** trong README để áp dụng, quy ước thống kê UTC và lưu ý seed/reset.
