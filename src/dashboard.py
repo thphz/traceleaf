@@ -9,9 +9,10 @@ POST /api/review (annotated review) va POST /api/breaker/reset.
 from __future__ import annotations
 
 import argparse
-from datetime import datetime, timezone
+from datetime import date, datetime, timezone
 import json
 import os
+import re
 import sys
 import threading
 import time
@@ -19,7 +20,7 @@ import uuid
 from pathlib import Path
 from typing import Any
 
-# Console Windows cp1252 crash voi ky tu Unicode -> ep UTF-8 (bai hoc P6)
+# Console Windows cp1252 lỗi với ký tự Unicode -> ép UTF-8 (bài học P6)
 if hasattr(sys.stdout, "reconfigure"):
     sys.stdout.reconfigure(encoding="utf-8", errors="replace")
 if hasattr(sys.stderr, "reconfigure"):
@@ -29,10 +30,11 @@ from flask import Flask, Response, jsonify, render_template, request, stream_wit
 from bson import ObjectId
 from pymongo import MongoClient
 import pymongo.errors
+from werkzeug.exceptions import BadRequest, RequestEntityTooLarge
 
 from src import config
 from src import opencode_collector as oc_collector
-from src import cost_engine, eval_worker
+from src import cost_engine, data_integrity, eval_worker, history_report
 
 BASE_DIR = Path(__file__).resolve().parent.parent
 app = Flask(
@@ -40,12 +42,110 @@ app = Flask(
     template_folder=str(BASE_DIR / "templates"),
     static_folder=str(BASE_DIR / "static"),
 )
+app.config["MAX_CONTENT_LENGTH"] = 1 * 1024 * 1024  # 1 MiB
+
+
+@app.errorhandler(413)
+def _request_entity_too_large(exc):
+    return jsonify({"error": "Payload too large (max 1MB)"}), 413
+
 
 CLIENT: MongoClient = MongoClient(config.MONGO_URI)
 DB = CLIENT[config.DB_NAME]
+_history_refresh_lock = threading.Lock()
 
 REVIEW_VERDICTS = {"confirmed", "dismissed"}
 OC_BASE_URL_DEFAULT = "http://127.0.0.1:4096"
+LOOPBACK_HOSTS = {"127.0.0.1", "localhost", "::1"}
+
+
+@app.before_request
+def _security_guard():
+    """Kiem tra Host loopback, Origin phu hop va bat buoc header X-TraceLeaf-Request tren POST."""
+    from urllib.parse import urlsplit
+
+    try:
+        parsed_host = urlsplit("//" + request.host)
+        if parsed_host.username or parsed_host.password:
+            return jsonify({"error": "Forbidden: Malformed Host"}), 403
+        if parsed_host.path not in ("", "/") or parsed_host.query or parsed_host.fragment:
+            return jsonify({"error": "Forbidden: Malformed Host"}), 403
+        h_port = parsed_host.port
+        if h_port is not None and not (1 <= h_port <= 65535):
+            return jsonify({"error": "Forbidden: Malformed Host"}), 403
+        host_name = (parsed_host.hostname or "").lower()
+    except Exception:
+        return jsonify({"error": "Forbidden: Malformed Host"}), 403
+
+    if host_name not in LOOPBACK_HOSTS:
+        return jsonify({"error": "Forbidden: Non-loopback Host"}), 403
+
+    if request.headers.get("Sec-Fetch-Site") == "cross-site":
+        return jsonify({"error": "Forbidden: Cross-site request"}), 403
+
+    origin = request.headers.get("Origin")
+    if origin is not None:
+        if not origin or origin == "null":
+            return jsonify({"error": "Forbidden: Invalid Origin"}), 403
+        try:
+            po = urlsplit(origin)
+            ph = urlsplit(request.host_url)
+            if po.scheme not in ("http", "https") or po.username or po.password:
+                return jsonify({"error": "Forbidden: Invalid Origin"}), 403
+            if po.path not in ("", "/") or po.query or po.fragment:
+                return jsonify({"error": "Forbidden: Invalid Origin"}), 403
+            o_port = po.port
+            if o_port is not None and not (1 <= o_port <= 65535):
+                return jsonify({"error": "Forbidden: Malformed Origin"}), 403
+            eff_o_port = o_port or (443 if po.scheme == "https" else 80)
+            eff_h_port = ph.port or (443 if ph.scheme == "https" else 80)
+        except Exception:
+            return jsonify({"error": "Forbidden: Malformed Origin"}), 403
+
+        if (po.scheme, po.hostname, eff_o_port) != (ph.scheme, ph.hostname, eff_h_port):
+            return jsonify({"error": "Forbidden: Origin mismatch"}), 403
+
+    if request.method == "POST":
+        if request.headers.get("X-TraceLeaf-Request") != "1":
+            return jsonify({"error": "Missing or invalid X-TraceLeaf-Request header"}), 403
+        if request.mimetype != "application/json":
+            return jsonify({"error": "Content-Type must be application/json"}), 415
+
+
+def _get_json_dict() -> tuple[dict[str, Any] | None, Any]:
+    """Parse JSON body, bat buoc root phai la JSON object (dict).
+
+    Tra ve (data, None) neu hop le, hoac (None, error_response) neu loi.
+    """
+    try:
+        data = request.get_json(silent=False)
+    except RequestEntityTooLarge:
+        raise
+    except BadRequest:
+        return None, (jsonify({"error": "Malformed JSON body"}), 400)
+    except Exception:
+        return None, (jsonify({"error": "Malformed JSON body"}), 400)
+    if not isinstance(data, dict):
+        return None, (jsonify({"error": "JSON body must be an object"}), 400)
+    return data, None
+
+
+@app.post("/api/integrity/check")
+def api_integrity_check():
+    data, err = _get_json_dict()
+    if err:
+        return err
+    workspace = data.get("workspace")
+    if (set(data) - {"workspace"} or
+            (workspace is not None and (not isinstance(workspace, str) or not workspace.strip()))):
+        return jsonify({"error": "invalid_integrity_request", "message": "Yêu cầu kiểm tra không hợp lệ."}), 400
+    if workspace is not None:
+        workspace = workspace.strip()
+    try:
+        return jsonify(data_integrity.scan_integrity(DB, workspace=workspace))
+    except pymongo.errors.PyMongoError:
+        app.logger.exception("Integrity snapshot failed")
+        return jsonify({"error": "integrity_unavailable", "message": "Không thể hoàn tất kiểm tra nhất quán. Vui lòng thử lại."}), 503
 
 
 def _jsonable(doc: Any) -> Any:
@@ -72,7 +172,7 @@ def _overview() -> dict[str, Any]:
     )
     recent_alerts = list(DB.alerts.find({}).sort("at", -1).limit(10))
 
-    # 1. Token economics aggregation (hỗ trợ cả schema usage và token_counts)
+    # 1. Tổng hợp kinh tế token (hỗ trợ cả schema usage và token_counts)
     tok_agg = list(
         DB.spans.aggregate(
             [
@@ -101,7 +201,7 @@ def _overview() -> dict[str, Any]:
     uncached_t = max(0, inp_t - cache_t)
     cache_hit_pct = round((cache_t / inp_t * 100), 1) if inp_t > 0 else 0.0
 
-    # 2. Workload distribution: LLM vs TOOL vs CHAIN
+    # 2. Phân bố tải công việc: LLM so với TOOL và CHAIN
     workload_agg = list(
         DB.spans.aggregate(
             [
@@ -119,7 +219,7 @@ def _overview() -> dict[str, Any]:
         )
     )
 
-    # 3. Quality & Safety health score
+    # 3. Điểm sức khỏe chất lượng và an toàn
     health_agg = list(
         DB.spans.aggregate(
             [
@@ -143,7 +243,7 @@ def _overview() -> dict[str, Any]:
     avg_score = round(float(h_doc.get("avg_score", 0.0)), 3)
     trust_score_pct = round(max(0.0, 100.0 - (avg_score * 100.0)), 1)
 
-    # 4. Multi-workspace budget matrix
+    # 4. Ma trận ngân sách nhiều workspace
     all_budgets = list(DB.budgets.find({}))
     for b in all_budgets:
         b_limit = float(b.get("budget_limit_usd", config.BUDGET_LIMIT_USD))
@@ -203,6 +303,59 @@ def api_overview():
     return jsonify(_jsonable(_overview()))
 
 
+@app.get("/api/history")
+def api_history():
+    from_text, to_text = request.args.get("from"), request.args.get("to")
+    kind = request.args.get("kind") or None
+    try:
+        if (from_text is None) != (to_text is None):
+            raise ValueError()
+        start = end = None
+        if from_text is not None:
+            if not re.fullmatch(r"\d{4}-\d{2}-\d{2}", from_text) or not re.fullmatch(r"\d{4}-\d{2}-\d{2}", to_text):
+                raise ValueError()
+            start, end = date.fromisoformat(from_text), date.fromisoformat(to_text)
+            if start > end or end == date.max:
+                raise ValueError()
+        if kind and kind not in history_report.KINDS:
+            raise ValueError()
+    except ValueError:
+        return jsonify({"error": "invalid_history_filters", "message": "Bộ lọc lịch sử không hợp lệ."}), 400
+    try:
+        return jsonify(history_report.read_history(
+            DB, from_date=start, to_date=end, workspace=request.args.get("workspace") or None,
+            kind=kind, provider=request.args.get("provider") or None, model=request.args.get("model") or None,
+        ))
+    except history_report.HistorySchemaConflict:
+        app.logger.exception("History schema conflict")
+        return jsonify({"error": "history_schema_conflict", "message": "Collection history_daily không khớp định dạng báo cáo."}), 409
+    except pymongo.errors.PyMongoError:
+        app.logger.exception("History read failed")
+        return jsonify({"error": "history_read_failed", "message": "Không thể đọc báo cáo."}), 503
+
+
+@app.post("/api/history/refresh")
+def api_history_refresh():
+    body, error = _get_json_dict()
+    if error:
+        return error
+    if body:
+        return jsonify({"error": "invalid_history_refresh_body", "message": "Làm mới toàn bộ báo cáo yêu cầu JSON rỗng {}."}), 400
+    if not _history_refresh_lock.acquire(blocking=False):
+        return jsonify({"error": "history_refresh_in_progress", "message": "Báo cáo đang được làm mới."}), 409
+    try:
+        try:
+            return jsonify(history_report.rebuild_history(DB))
+        except history_report.HistorySchemaConflict:
+            app.logger.exception("History schema conflict")
+            return jsonify({"error": "history_schema_conflict", "message": "Collection history_daily không khớp định dạng báo cáo."}), 409
+        except pymongo.errors.PyMongoError:
+            app.logger.exception("History refresh failed")
+            return jsonify({"error": "history_refresh_failed", "message": "Không thể hoàn tất làm mới báo cáo."}), 503
+    finally:
+        _history_refresh_lock.release()
+
+
 @app.get("/api/traces")
 def api_traces():
     """Danh sach trace + loc workspace/tag/status."""
@@ -226,7 +379,7 @@ def api_trace(trace_id: str):
         return jsonify({"error": "trace not found"}), 404
 
     try:
-        # NoSQL Graph Traversal: $graphLookup native hierarchy
+        # Duyệt đồ thị NoSQL: phân cấp trực tiếp bằng $graphLookup
         pipeline = [
             {"$match": {"trace_id": trace_id}},
             {
@@ -245,7 +398,7 @@ def api_trace(trace_id: str):
         ]
         spans = list(DB.spans.aggregate(pipeline))
     except Exception:
-        # Fallback de phong loi graphLookup
+        # Dự phòng lỗi graphLookup
         spans = list(DB.spans.find({"trace_id": trace_id}).sort("start_time", 1))
         by_id = {s["_id"]: s for s in spans}
         for s in spans:
@@ -340,18 +493,24 @@ def api_report():
 @app.post("/api/review")
 def api_review():
     """Ghi han che: danh dau ket qua review tren span (can xac nhan phia client)."""
-    data = request.get_json(force=True, silent=True) or {}
+    data, err = _get_json_dict()
+    if err:
+        return err
     span_id = data.get("span_id")
+    if not isinstance(span_id, str) or not span_id.strip() or len(span_id) > 512:
+        return jsonify({"error": "span_id must be a string (1-512 chars)"}), 400
     verdict = data.get("verdict")
-    if not span_id:
-        return jsonify({"error": "span_id is required"}), 400
-    if verdict not in REVIEW_VERDICTS:
+    if not isinstance(verdict, str) or verdict not in REVIEW_VERDICTS:
         return jsonify({"error": "verdict must be one of confirmed|dismissed"}), 400
+    note = data.get("note", "")
+    if note is not None and not isinstance(note, str):
+        return jsonify({"error": "note must be a string"}), 400
+    note_str = str(note)[:500] if note is not None else ""
     res = DB.spans.update_one(
         {"_id": span_id},
         {"$set": {"evaluations.reviewed": {
             "verdict": verdict,
-            "note": str(data.get("note", ""))[:500],
+            "note": note_str,
             "by": "dashboard",
             "at": datetime.now(timezone.utc),
         }}},
@@ -364,8 +523,12 @@ def api_review():
 @app.post("/api/breaker/reset")
 def api_breaker_reset():
     """Ghi han che: mo lai breaker chi khi dang mo (can xac nhan phia client)."""
-    data = request.get_json(force=True, silent=True) or {}
+    data, err = _get_json_dict()
+    if err:
+        return err
     workspace = data.get("workspace", "ws_banking")
+    if not isinstance(workspace, str) or not workspace.strip() or len(workspace) > 512:
+        return jsonify({"error": "workspace must be a string (1-512 chars)"}), 400
     doc = DB.budgets.find_one({"workspace_id": workspace})
     if doc is None:
         return jsonify({"error": "workspace not found"}), 404
@@ -389,7 +552,10 @@ def _event_stream():
     global _CDC_METRICS
     yield "event: hello\ndata: {}\n\n"
     try:
-        with DB.spans.watch([{"$match": {"operationType": {"$in": ["insert", "update", "replace"]}}}]) as stream:
+        with DB.spans.watch(
+            [{"$match": {"operationType": {"$in": ["insert", "update", "replace"]}}}],
+            full_document="updateLookup",
+        ) as stream:
             _CDC_METRICS["stream_active"] = True
             for change in stream:
                 doc = change.get("fullDocument") or {}
@@ -397,7 +563,7 @@ def _event_stream():
                 _CDC_METRICS["total_events"] += 1
                 _CDC_METRICS["last_event_at"] = datetime.now(timezone.utc).isoformat()
                 _CDC_METRICS["last_op"] = op
-                payload = {"op": op, "_id": doc.get("_id"),
+                payload = {"op": op, "_id": doc.get("_id", (change.get("documentKey") or {}).get("_id")),
                            "trace_id": doc.get("trace_id"), "status": (doc.get("status") or {}).get("code"),
                            "eval": (doc.get("evaluations") or {}).get("status")}
                 yield f"event: span\ndata: {json.dumps(payload, default=str)}\n\n"
@@ -467,8 +633,12 @@ def api_db_stats():
 @app.post("/api/db/explain")
 def api_db_explain():
     """Chay explain('executionStats') so sanh co index (IXSCAN) vs quet toan bo (COLLSCAN)."""
-    data = request.get_json(force=True, silent=True) or {}
+    data, err = _get_json_dict()
+    if err:
+        return err
     q_type = data.get("query_type", "hallucination")
+    if not isinstance(q_type, str) or q_type not in ("hallucination", "error", "workspace"):
+        return jsonify({"error": "query_type must be one of hallucination|error|workspace"}), 400
 
     if q_type == "hallucination":
         filt = {"evaluations.hallucination.flag": True}
@@ -481,7 +651,10 @@ def api_db_explain():
         idx_name = "idx_spans_error_partial"
         desc = "Truy vấn tìm Spans lỗi / Circuit Open (Partial Index)"
     else:  # workspace
-        filt = {"workspace_id": data.get("workspace", "ws_banking")}
+        workspace = data.get("workspace", "ws_banking")
+        if not isinstance(workspace, str) or not workspace.strip() or len(workspace) > 512:
+            return jsonify({"error": "workspace must be a string (1-512 chars)"}), 400
+        filt = {"workspace_id": workspace}
         coll = DB.traces
         idx_name = "idx_traces_workspace_start_desc"
         desc = "Truy vấn lọc Traces theo Workspace & thời gian (Compound Index)"
@@ -503,7 +676,7 @@ def api_db_explain():
         }
 
     try:
-        # 1. Chay co dung index bang MongoDB command explain executionStats
+        # 1. Chạy có dùng index bằng MongoDB command explain executionStats
         try:
             exp_indexed = DB.command(
                 "explain",
@@ -521,7 +694,7 @@ def api_db_explain():
             stats_indexed = extract_stats(exp_indexed)
             stats_indexed["indexUsed"] = "default/auto"
 
-        # 2. Chay quet toan bo khong index (COLLSCAN bang hint {$natural: 1})
+        # 2. Chạy quét toàn bộ không index (COLLSCAN bằng hint {$natural: 1})
         exp_unindexed = DB.command(
             "explain",
             {"find": coll.name, "filter": filt, "hint": {"$natural": 1}},
@@ -549,17 +722,19 @@ def api_db_explain():
 @app.post("/api/db/validate-test")
 def api_db_validate_test():
     """Sandbox kiem tra $jsonSchema validation: chap nhan doc hop le, bat ma loi 121 khi vi pham."""
-    data = request.get_json(force=True, silent=True) or {}
+    data, err = _get_json_dict()
+    if err:
+        return err
     sample_doc = data.get("document")
 
     if not sample_doc or not isinstance(sample_doc, dict):
         return jsonify({"error": "document is required as JSON object"}), 400
 
-    fake_id = f"test_val_{uuid.uuid4().hex[:8]}"
+    fake_id = f"test_val_{uuid.uuid4().hex}"
     doc_to_test = dict(sample_doc)
     doc_to_test["_id"] = fake_id
 
-    # Parse ISO string thanh datetime (BSON Date) cho cac truong thoi gian
+    # Phân tích chuỗi ISO thành datetime (BSON Date) cho các trường thời gian
     for dt_field in ["start_time", "end_time", "created_at"]:
         val = doc_to_test.get(dt_field)
         if isinstance(val, str):
@@ -569,20 +744,26 @@ def api_db_validate_test():
                 pass
 
     try:
-        DB.spans.insert_one(doc_to_test)
-        DB.spans.delete_one({"_id": fake_id})
+        with CLIENT.start_session() as session:
+            session.start_transaction()
+            try:
+                DB.spans.insert_one(doc_to_test, session=session)
+            finally:
+                session.abort_transaction()
         return jsonify({
             "valid": True,
             "status": "VALID",
             "message": "Tài liệu vượt qua kiểm tra $jsonSchema strict trên MongoDB (Dữ liệu hoàn toàn hợp lệ)",
         })
     except pymongo.errors.OperationFailure as exc:
+        if exc.code != 121:
+            return jsonify({"error": str(exc)}), 500
         return jsonify({
             "valid": False,
             "status": "VALIDATION_FAILED",
             "error_code": exc.code,
             "error_name": "DocumentValidationFailure (Code 121)",
-            "details": exc.details if hasattr(exc, "details") else str(exc),
+            "details": _jsonable(exc.details) if exc.details else str(exc),
             "message": str(exc),
         }), 422
     except Exception as exc:
@@ -636,14 +817,19 @@ def api_oc_sessions():
 @app.post("/api/oc/ingest")
 def api_oc_ingest():
     """Bat dung session dang chay: ingest -> dam bao budget -> tinh cost -> worker cham."""
-    data = request.get_json(force=True, silent=True) or {}
+    data, err = _get_json_dict()
+    if err:
+        return err
     session_id = data.get("session_id")
-    if not session_id:
-        return jsonify({"error": "session_id is required"}), 400
+    if (not isinstance(session_id, str) or not session_id.strip() or len(session_id) > 512
+            or any(ord(ch) < 32 or ord(ch) == 127 or ch in "/\\?#" for ch in session_id)):
+        return jsonify({"error": "session_id must be a valid string (1-512 chars)"}), 400
     try:
-        sessions = {s.get("id"): s for s in oc_collector._list_sessions(_oc_base())}
+        sessions = {s.get("id"): s for s in oc_collector._list_sessions(_oc_base()) if s.get("id")}
     except Exception as exc:
         return jsonify({"error": str(exc)[:300]}), 502
+    if not sessions:
+        return jsonify({"error": "no sessions available on server"}), 404
     if session_id != "latest" and session_id not in sessions:
         return jsonify({"error": "session not found on server"}), 404
     if session_id == "latest":
@@ -656,7 +842,8 @@ def api_oc_ingest():
         {"_id": session_id},
         {"$set": {"trace_id": result["trace_id"],
                   "updated": (sessions[session_id].get("time") or {}).get("updated", 0),
-                  "at": datetime.now(timezone.utc)}},
+                  "at": datetime.now(timezone.utc)},
+         "$unset": {"ingest_error": "", "failed_updated": "", "retry_after": "", "failure_count": ""}},
         upsert=True,
     )
     return jsonify(_jsonable(result))
@@ -665,6 +852,13 @@ def api_oc_ingest():
 def _ingest_session(session_id: str) -> dict[str, Any]:
     """Ingest tron 1 session: collect + budget + cost + worker. Idempotent (upsert)."""
     trace_ids = oc_collector.collect(_oc_base(), session_id)
+    if not trace_ids:
+        return {
+            "trace_id": "", "spans": 0, "llm": 0, "tool": 0,
+            "computed_cost_usd": 0.0, "reported_cost_usd": 0.0,
+            "priced_spans": 0, "unpriced_models": [],
+            "worker_processed": 0, "hallucination_flags": 0,
+        }
     tid = trace_ids[0]
     DB.budgets.update_one(
         {"workspace_id": "ws_opencode"},
@@ -720,14 +914,24 @@ def oc_auto_once() -> dict[str, Any]:
         out["checked"] += 1
         upd = (s.get("time") or {}).get("updated", 0)
         if upd and upd > (doc.get("updated") or 0):
+            if time.time() < doc.get("retry_after", 0):
+                continue
             try:
                 result = _ingest_session(sid)
-            except Exception:
+            except Exception as exc:
+                failures = min(doc.get("failure_count", 0) + 1, 7)
+                DB["tracked"].update_one(
+                    {"_id": sid},
+                    {"$set": {"failed_updated": upd, "failure_count": failures,
+                              "retry_after": time.time() + min(60 * 2 ** (failures - 1), 3600),
+                              "ingest_error": str(exc)[:300]}},
+                )
                 continue
             DB["tracked"].update_one(
                 {"_id": sid},
                 {"$set": {"updated": upd, "trace_id": result["trace_id"],
-                          "at": datetime.now(timezone.utc)}},
+                          "at": datetime.now(timezone.utc)},
+                 "$unset": {"ingest_error": "", "failed_updated": "", "retry_after": "", "failure_count": ""}},
             )
             out["ingested"].append(sid)
     _oc_last_sweep["at"] = datetime.now(timezone.utc).isoformat()
@@ -751,6 +955,8 @@ def main() -> None:
     parser.add_argument("--watch-interval", type=int, default=10,
                         help="Chu ky quet session da dang ky (giay, mac dinh: 10)")
     args = parser.parse_args()
+    if args.host.lower() not in LOOPBACK_HOSTS:
+        parser.error("dashboard chi ho tro host loopback: localhost, 127.0.0.1, ::1")
     watcher = threading.Thread(target=oc_watch_loop, kwargs={"interval_s": args.watch_interval}, daemon=True)
     watcher.start()
     print(f"[dashboard] http://{args.host}:{args.port} (Ctrl+C de dung)")

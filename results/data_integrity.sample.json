@@ -1,0 +1,1038 @@
+{
+  "format_version": 1,
+  "scenario": "data_integrity",
+  "seed": 42,
+  "mongodb_version": "8.3.11",
+  "cases": [
+    {
+      "name": "baseline",
+      "report": {
+        "format_version": 1,
+        "started_at": "2026-11-16T11:31:09.387789Z",
+        "finished_at": "2026-11-16T11:31:09.406722Z",
+        "duration_ms": 19.009200001164572,
+        "consistency": "snapshot",
+        "scope": {
+          "workspace": null,
+          "basis": "retained_data"
+        },
+        "counts": {
+          "traces": 2,
+          "spans": 3,
+          "budgets": 2,
+          "history_buckets": 3
+        },
+        "summary": {
+          "MATCH": 4,
+          "REFRESH_REQUIRED": 0,
+          "MISMATCH": 0,
+          "INSUFFICIENT_EVIDENCE": 1
+        },
+        "checks": [
+          {
+            "id": "trace_costs",
+            "status": "MATCH",
+            "checked_count": 2,
+            "matched_count": 2,
+            "reason_codes": [],
+            "details": []
+          },
+          {
+            "id": "orphan_spans",
+            "status": "MATCH",
+            "checked_count": 3,
+            "matched_count": 3,
+            "reason_codes": [],
+            "details": []
+          },
+          {
+            "id": "history_consistency",
+            "status": "MATCH",
+            "checked_count": 3,
+            "matched_count": 3,
+            "reason_codes": [],
+            "details": []
+          },
+          {
+            "id": "processing_completeness",
+            "status": "MATCH",
+            "checked_count": 3,
+            "matched_count": 3,
+            "reason_codes": [],
+            "details": []
+          },
+          {
+            "id": "budget_reconciliation",
+            "status": "INSUFFICIENT_EVIDENCE",
+            "checked_count": 2,
+            "matched_count": 0,
+            "reason_codes": [
+              "charge_ledger_missing"
+            ],
+            "details": [
+              {
+                "entity_type": "workspace",
+                "entity_id": "ws_integrity_a",
+                "workspace_id": "ws_integrity_a",
+                "status": "INSUFFICIENT_EVIDENCE",
+                "reason_codes": [
+                  "charge_ledger_missing"
+                ],
+                "observed": {
+                  "budgets": [
+                    {
+                      "budget_id": "b_a",
+                      "current_spend_usd": 0.00953,
+                      "cycle_start": null,
+                      "cycle_end": null
+                    }
+                  ],
+                  "retained_cost_usd": 0.00953,
+                  "unpriced_span_count": 0
+                },
+                "delta_usd": 0.0
+              },
+              {
+                "entity_type": "workspace",
+                "entity_id": "ws_integrity_b",
+                "workspace_id": "ws_integrity_b",
+                "status": "INSUFFICIENT_EVIDENCE",
+                "reason_codes": [
+                  "charge_ledger_missing"
+                ],
+                "observed": {
+                  "budgets": [
+                    {
+                      "budget_id": "b_b",
+                      "current_spend_usd": 0.01,
+                      "cycle_start": null,
+                      "cycle_end": null
+                    }
+                  ],
+                  "retained_cost_usd": 0.01,
+                  "unpriced_span_count": 0
+                },
+                "delta_usd": 0.0
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "name": "trace_delta",
+      "report": {
+        "format_version": 1,
+        "started_at": "2026-11-16T11:31:09.415909Z",
+        "finished_at": "2026-11-16T11:31:09.434036Z",
+        "duration_ms": 18.315099998289952,
+        "consistency": "snapshot",
+        "scope": {
+          "workspace": null,
+          "basis": "retained_data"
+        },
+        "counts": {
+          "traces": 2,
+          "spans": 3,
+          "budgets": 2,
+          "history_buckets": 3
+        },
+        "summary": {
+          "MATCH": 3,
+          "REFRESH_REQUIRED": 0,
+          "MISMATCH": 1,
+          "INSUFFICIENT_EVIDENCE": 1
+        },
+        "checks": [
+          {
+            "id": "trace_costs",
+            "status": "MISMATCH",
+            "checked_count": 2,
+            "matched_count": 1,
+            "reason_codes": [
+              "trace_cost_delta"
+            ],
+            "details": [
+              {
+                "entity_type": "trace",
+                "entity_id": "tr_integrity_a",
+                "workspace_id": "ws_integrity_a",
+                "status": "MISMATCH",
+                "reason_codes": [
+                  "trace_cost_delta"
+                ],
+                "observed": {
+                  "stored_total_usd": 0.10953,
+                  "retained_cost_usd": 0.00953,
+                  "span_count": 2,
+                  "unpriced_span_count": 0,
+                  "staging_span_count": 0
+                },
+                "delta_usd": 0.1
+              }
+            ]
+          },
+          {
+            "id": "orphan_spans",
+            "status": "MATCH",
+            "checked_count": 3,
+            "matched_count": 3,
+            "reason_codes": [],
+            "details": []
+          },
+          {
+            "id": "history_consistency",
+            "status": "MATCH",
+            "checked_count": 3,
+            "matched_count": 3,
+            "reason_codes": [],
+            "details": []
+          },
+          {
+            "id": "processing_completeness",
+            "status": "MATCH",
+            "checked_count": 3,
+            "matched_count": 3,
+            "reason_codes": [],
+            "details": []
+          },
+          {
+            "id": "budget_reconciliation",
+            "status": "INSUFFICIENT_EVIDENCE",
+            "checked_count": 2,
+            "matched_count": 0,
+            "reason_codes": [
+              "charge_ledger_missing"
+            ],
+            "details": [
+              {
+                "entity_type": "workspace",
+                "entity_id": "ws_integrity_a",
+                "workspace_id": "ws_integrity_a",
+                "status": "INSUFFICIENT_EVIDENCE",
+                "reason_codes": [
+                  "charge_ledger_missing"
+                ],
+                "observed": {
+                  "budgets": [
+                    {
+                      "budget_id": "b_a",
+                      "current_spend_usd": 0.00953,
+                      "cycle_start": null,
+                      "cycle_end": null
+                    }
+                  ],
+                  "retained_cost_usd": 0.00953,
+                  "unpriced_span_count": 0
+                },
+                "delta_usd": 0.0
+              },
+              {
+                "entity_type": "workspace",
+                "entity_id": "ws_integrity_b",
+                "workspace_id": "ws_integrity_b",
+                "status": "INSUFFICIENT_EVIDENCE",
+                "reason_codes": [
+                  "charge_ledger_missing"
+                ],
+                "observed": {
+                  "budgets": [
+                    {
+                      "budget_id": "b_b",
+                      "current_spend_usd": 0.01,
+                      "cycle_start": null,
+                      "cycle_end": null
+                    }
+                  ],
+                  "retained_cost_usd": 0.01,
+                  "unpriced_span_count": 0
+                },
+                "delta_usd": 0.0
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "name": "pending_work",
+      "report": {
+        "format_version": 1,
+        "started_at": "2026-11-16T11:31:09.486353Z",
+        "finished_at": "2026-11-16T11:31:09.502625Z",
+        "duration_ms": 16.126899998198496,
+        "consistency": "snapshot",
+        "scope": {
+          "workspace": null,
+          "basis": "retained_data"
+        },
+        "counts": {
+          "traces": 2,
+          "spans": 4,
+          "budgets": 2,
+          "history_buckets": 4
+        },
+        "summary": {
+          "MATCH": 2,
+          "REFRESH_REQUIRED": 0,
+          "MISMATCH": 0,
+          "INSUFFICIENT_EVIDENCE": 3
+        },
+        "checks": [
+          {
+            "id": "trace_costs",
+            "status": "INSUFFICIENT_EVIDENCE",
+            "checked_count": 2,
+            "matched_count": 1,
+            "reason_codes": [
+              "unpriced_spans"
+            ],
+            "details": [
+              {
+                "entity_type": "trace",
+                "entity_id": "tr_integrity_a",
+                "workspace_id": "ws_integrity_a",
+                "status": "INSUFFICIENT_EVIDENCE",
+                "reason_codes": [
+                  "unpriced_spans"
+                ],
+                "observed": {
+                  "stored_total_usd": 0.00953,
+                  "retained_cost_usd": 0.00953,
+                  "span_count": 3,
+                  "unpriced_span_count": 1,
+                  "staging_span_count": 0
+                },
+                "delta_usd": 0.0
+              }
+            ]
+          },
+          {
+            "id": "orphan_spans",
+            "status": "MATCH",
+            "checked_count": 4,
+            "matched_count": 4,
+            "reason_codes": [],
+            "details": []
+          },
+          {
+            "id": "history_consistency",
+            "status": "MATCH",
+            "checked_count": 4,
+            "matched_count": 4,
+            "reason_codes": [],
+            "details": []
+          },
+          {
+            "id": "processing_completeness",
+            "status": "INSUFFICIENT_EVIDENCE",
+            "checked_count": 4,
+            "matched_count": 3,
+            "reason_codes": [
+              "unpriced_span",
+              "evaluation_pending"
+            ],
+            "details": [
+              {
+                "entity_type": "span",
+                "entity_id": "s4",
+                "workspace_id": "ws_integrity_a",
+                "status": "INSUFFICIENT_EVIDENCE",
+                "reason_codes": [
+                  "unpriced_span",
+                  "evaluation_pending"
+                ],
+                "observed": {
+                  "trace_id": "tr_integrity_a",
+                  "cost_state": "unpriced",
+                  "evaluation_status": "pending",
+                  "has_boolean_flag": false
+                },
+                "delta_usd": null
+              }
+            ]
+          },
+          {
+            "id": "budget_reconciliation",
+            "status": "INSUFFICIENT_EVIDENCE",
+            "checked_count": 2,
+            "matched_count": 0,
+            "reason_codes": [
+              "charge_ledger_missing",
+              "source_cost_incomplete"
+            ],
+            "details": [
+              {
+                "entity_type": "workspace",
+                "entity_id": "ws_integrity_a",
+                "workspace_id": "ws_integrity_a",
+                "status": "INSUFFICIENT_EVIDENCE",
+                "reason_codes": [
+                  "charge_ledger_missing",
+                  "source_cost_incomplete"
+                ],
+                "observed": {
+                  "budgets": [
+                    {
+                      "budget_id": "b_a",
+                      "current_spend_usd": 0.00953,
+                      "cycle_start": null,
+                      "cycle_end": null
+                    }
+                  ],
+                  "retained_cost_usd": 0.00953,
+                  "unpriced_span_count": 1
+                },
+                "delta_usd": 0.0
+              },
+              {
+                "entity_type": "workspace",
+                "entity_id": "ws_integrity_b",
+                "workspace_id": "ws_integrity_b",
+                "status": "INSUFFICIENT_EVIDENCE",
+                "reason_codes": [
+                  "charge_ledger_missing"
+                ],
+                "observed": {
+                  "budgets": [
+                    {
+                      "budget_id": "b_b",
+                      "current_spend_usd": 0.01,
+                      "cycle_start": null,
+                      "cycle_end": null
+                    }
+                  ],
+                  "retained_cost_usd": 0.01,
+                  "unpriced_span_count": 0
+                },
+                "delta_usd": 0.0
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "name": "late_update",
+      "report": {
+        "format_version": 1,
+        "started_at": "2026-11-16T11:31:09.513150Z",
+        "finished_at": "2026-11-16T11:31:09.531693Z",
+        "duration_ms": 18.931599999632454,
+        "consistency": "snapshot",
+        "scope": {
+          "workspace": null,
+          "basis": "retained_data"
+        },
+        "counts": {
+          "traces": 2,
+          "spans": 4,
+          "budgets": 2,
+          "history_buckets": 4
+        },
+        "summary": {
+          "MATCH": 3,
+          "REFRESH_REQUIRED": 1,
+          "MISMATCH": 0,
+          "INSUFFICIENT_EVIDENCE": 1
+        },
+        "checks": [
+          {
+            "id": "trace_costs",
+            "status": "MATCH",
+            "checked_count": 2,
+            "matched_count": 2,
+            "reason_codes": [],
+            "details": []
+          },
+          {
+            "id": "orphan_spans",
+            "status": "MATCH",
+            "checked_count": 4,
+            "matched_count": 4,
+            "reason_codes": [],
+            "details": []
+          },
+          {
+            "id": "history_consistency",
+            "status": "REFRESH_REQUIRED",
+            "checked_count": 5,
+            "matched_count": 3,
+            "reason_codes": [
+              "history_bucket_added",
+              "history_bucket_removed"
+            ],
+            "details": [
+              {
+                "entity_type": "history_bucket",
+                "entity_id": {
+                  "day": "2026-10-01",
+                  "evaluator_model": "mock-nli-v1",
+                  "evaluator_type": "nli_classifier",
+                  "model": "model-a",
+                  "provider": "openai",
+                  "span_kind": "LLM",
+                  "workspace_id": "ws_integrity_a"
+                },
+                "workspace_id": "ws_integrity_a",
+                "status": "REFRESH_REQUIRED",
+                "reason_codes": [
+                  "history_bucket_added"
+                ],
+                "observed": {
+                  "key": {
+                    "day": "2026-10-01",
+                    "evaluator_model": "mock-nli-v1",
+                    "evaluator_type": "nli_classifier",
+                    "model": "model-a",
+                    "provider": "openai",
+                    "span_kind": "LLM",
+                    "workspace_id": "ws_integrity_a"
+                  },
+                  "source": {
+                    "span_count": 1,
+                    "llm_calls": 1,
+                    "priced_span_count": 1,
+                    "unpriced_span_count": 0,
+                    "cost_usd": 0.003,
+                    "input_tokens": 900,
+                    "output_tokens": 100,
+                    "cache_read_tokens": 0,
+                    "cache_write_tokens": 0,
+                    "reasoning_tokens": 0,
+                    "evaluated_span_count": 1,
+                    "flagged_span_count": 1
+                  },
+                  "stored": null,
+                  "changed_fields": []
+                },
+                "delta_usd": null
+              },
+              {
+                "entity_type": "history_bucket",
+                "entity_id": {
+                  "day": "2026-10-01",
+                  "evaluator_model": null,
+                  "evaluator_type": null,
+                  "model": "model-a",
+                  "provider": "openai",
+                  "span_kind": "LLM",
+                  "workspace_id": "ws_integrity_a"
+                },
+                "workspace_id": "ws_integrity_a",
+                "status": "REFRESH_REQUIRED",
+                "reason_codes": [
+                  "history_bucket_removed"
+                ],
+                "observed": {
+                  "key": {
+                    "day": "2026-10-01",
+                    "evaluator_model": null,
+                    "evaluator_type": null,
+                    "model": "model-a",
+                    "provider": "openai",
+                    "span_kind": "LLM",
+                    "workspace_id": "ws_integrity_a"
+                  },
+                  "source": null,
+                  "stored": {
+                    "span_count": 1,
+                    "llm_calls": 1,
+                    "priced_span_count": 0,
+                    "unpriced_span_count": 1,
+                    "cost_usd": 0.0,
+                    "input_tokens": 900,
+                    "output_tokens": 100,
+                    "cache_read_tokens": 0,
+                    "cache_write_tokens": 0,
+                    "reasoning_tokens": 0,
+                    "evaluated_span_count": 0,
+                    "flagged_span_count": 0
+                  },
+                  "changed_fields": []
+                },
+                "delta_usd": null
+              }
+            ]
+          },
+          {
+            "id": "processing_completeness",
+            "status": "MATCH",
+            "checked_count": 4,
+            "matched_count": 4,
+            "reason_codes": [],
+            "details": []
+          },
+          {
+            "id": "budget_reconciliation",
+            "status": "INSUFFICIENT_EVIDENCE",
+            "checked_count": 2,
+            "matched_count": 0,
+            "reason_codes": [
+              "charge_ledger_missing"
+            ],
+            "details": [
+              {
+                "entity_type": "workspace",
+                "entity_id": "ws_integrity_a",
+                "workspace_id": "ws_integrity_a",
+                "status": "INSUFFICIENT_EVIDENCE",
+                "reason_codes": [
+                  "charge_ledger_missing"
+                ],
+                "observed": {
+                  "budgets": [
+                    {
+                      "budget_id": "b_a",
+                      "current_spend_usd": 0.01253,
+                      "cycle_start": null,
+                      "cycle_end": null
+                    }
+                  ],
+                  "retained_cost_usd": 0.01253,
+                  "unpriced_span_count": 0
+                },
+                "delta_usd": 0.0
+              },
+              {
+                "entity_type": "workspace",
+                "entity_id": "ws_integrity_b",
+                "workspace_id": "ws_integrity_b",
+                "status": "INSUFFICIENT_EVIDENCE",
+                "reason_codes": [
+                  "charge_ledger_missing"
+                ],
+                "observed": {
+                  "budgets": [
+                    {
+                      "budget_id": "b_b",
+                      "current_spend_usd": 0.01,
+                      "cycle_start": null,
+                      "cycle_end": null
+                    }
+                  ],
+                  "retained_cost_usd": 0.01,
+                  "unpriced_span_count": 0
+                },
+                "delta_usd": 0.0
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "name": "refreshed",
+      "report": {
+        "format_version": 1,
+        "started_at": "2026-11-16T11:31:09.591259Z",
+        "finished_at": "2026-11-16T11:31:09.613784Z",
+        "duration_ms": 22.787599998991936,
+        "consistency": "snapshot",
+        "scope": {
+          "workspace": null,
+          "basis": "retained_data"
+        },
+        "counts": {
+          "traces": 2,
+          "spans": 4,
+          "budgets": 2,
+          "history_buckets": 4
+        },
+        "summary": {
+          "MATCH": 4,
+          "REFRESH_REQUIRED": 0,
+          "MISMATCH": 0,
+          "INSUFFICIENT_EVIDENCE": 1
+        },
+        "checks": [
+          {
+            "id": "trace_costs",
+            "status": "MATCH",
+            "checked_count": 2,
+            "matched_count": 2,
+            "reason_codes": [],
+            "details": []
+          },
+          {
+            "id": "orphan_spans",
+            "status": "MATCH",
+            "checked_count": 4,
+            "matched_count": 4,
+            "reason_codes": [],
+            "details": []
+          },
+          {
+            "id": "history_consistency",
+            "status": "MATCH",
+            "checked_count": 4,
+            "matched_count": 4,
+            "reason_codes": [],
+            "details": []
+          },
+          {
+            "id": "processing_completeness",
+            "status": "MATCH",
+            "checked_count": 4,
+            "matched_count": 4,
+            "reason_codes": [],
+            "details": []
+          },
+          {
+            "id": "budget_reconciliation",
+            "status": "INSUFFICIENT_EVIDENCE",
+            "checked_count": 2,
+            "matched_count": 0,
+            "reason_codes": [
+              "charge_ledger_missing"
+            ],
+            "details": [
+              {
+                "entity_type": "workspace",
+                "entity_id": "ws_integrity_a",
+                "workspace_id": "ws_integrity_a",
+                "status": "INSUFFICIENT_EVIDENCE",
+                "reason_codes": [
+                  "charge_ledger_missing"
+                ],
+                "observed": {
+                  "budgets": [
+                    {
+                      "budget_id": "b_a",
+                      "current_spend_usd": 0.01253,
+                      "cycle_start": null,
+                      "cycle_end": null
+                    }
+                  ],
+                  "retained_cost_usd": 0.01253,
+                  "unpriced_span_count": 0
+                },
+                "delta_usd": 0.0
+              },
+              {
+                "entity_type": "workspace",
+                "entity_id": "ws_integrity_b",
+                "workspace_id": "ws_integrity_b",
+                "status": "INSUFFICIENT_EVIDENCE",
+                "reason_codes": [
+                  "charge_ledger_missing"
+                ],
+                "observed": {
+                  "budgets": [
+                    {
+                      "budget_id": "b_b",
+                      "current_spend_usd": 0.01,
+                      "cycle_start": null,
+                      "cycle_end": null
+                    }
+                  ],
+                  "retained_cost_usd": 0.01,
+                  "unpriced_span_count": 0
+                },
+                "delta_usd": 0.0
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "name": "orphan",
+      "report": {
+        "format_version": 1,
+        "started_at": "2026-11-16T11:31:09.619871Z",
+        "finished_at": "2026-11-16T11:31:09.644435Z",
+        "duration_ms": 24.231999999756226,
+        "consistency": "snapshot",
+        "scope": {
+          "workspace": null,
+          "basis": "retained_data"
+        },
+        "counts": {
+          "traces": 2,
+          "spans": 5,
+          "budgets": 2,
+          "history_buckets": 4
+        },
+        "summary": {
+          "MATCH": 2,
+          "REFRESH_REQUIRED": 1,
+          "MISMATCH": 1,
+          "INSUFFICIENT_EVIDENCE": 1
+        },
+        "checks": [
+          {
+            "id": "trace_costs",
+            "status": "MATCH",
+            "checked_count": 2,
+            "matched_count": 2,
+            "reason_codes": [],
+            "details": []
+          },
+          {
+            "id": "orphan_spans",
+            "status": "MISMATCH",
+            "checked_count": 5,
+            "matched_count": 4,
+            "reason_codes": [
+              "missing_parent_trace"
+            ],
+            "details": [
+              {
+                "entity_type": "span",
+                "entity_id": "s_orphan",
+                "workspace_id": null,
+                "status": "MISMATCH",
+                "reason_codes": [
+                  "missing_parent_trace"
+                ],
+                "observed": {
+                  "trace_id": "tr_missing",
+                  "start_time": "2026-10-01T05:00:00Z"
+                },
+                "delta_usd": null
+              }
+            ]
+          },
+          {
+            "id": "history_consistency",
+            "status": "REFRESH_REQUIRED",
+            "checked_count": 5,
+            "matched_count": 4,
+            "reason_codes": [
+              "history_bucket_added"
+            ],
+            "details": [
+              {
+                "entity_type": "history_bucket",
+                "entity_id": {
+                  "day": "2026-10-01",
+                  "evaluator_model": "mock-tool",
+                  "evaluator_type": "custom",
+                  "model": null,
+                  "provider": null,
+                  "span_kind": "AGENT",
+                  "workspace_id": null
+                },
+                "workspace_id": null,
+                "status": "REFRESH_REQUIRED",
+                "reason_codes": [
+                  "history_bucket_added"
+                ],
+                "observed": {
+                  "key": {
+                    "day": "2026-10-01",
+                    "evaluator_model": "mock-tool",
+                    "evaluator_type": "custom",
+                    "model": null,
+                    "provider": null,
+                    "span_kind": "AGENT",
+                    "workspace_id": null
+                  },
+                  "source": {
+                    "span_count": 1,
+                    "llm_calls": 0,
+                    "priced_span_count": 1,
+                    "unpriced_span_count": 0,
+                    "cost_usd": 0.0,
+                    "input_tokens": 0,
+                    "output_tokens": 0,
+                    "cache_read_tokens": 0,
+                    "cache_write_tokens": 0,
+                    "reasoning_tokens": 0,
+                    "evaluated_span_count": 1,
+                    "flagged_span_count": 0
+                  },
+                  "stored": null,
+                  "changed_fields": []
+                },
+                "delta_usd": null
+              }
+            ]
+          },
+          {
+            "id": "processing_completeness",
+            "status": "MATCH",
+            "checked_count": 5,
+            "matched_count": 5,
+            "reason_codes": [],
+            "details": []
+          },
+          {
+            "id": "budget_reconciliation",
+            "status": "INSUFFICIENT_EVIDENCE",
+            "checked_count": 2,
+            "matched_count": 0,
+            "reason_codes": [
+              "charge_ledger_missing"
+            ],
+            "details": [
+              {
+                "entity_type": "workspace",
+                "entity_id": "ws_integrity_a",
+                "workspace_id": "ws_integrity_a",
+                "status": "INSUFFICIENT_EVIDENCE",
+                "reason_codes": [
+                  "charge_ledger_missing"
+                ],
+                "observed": {
+                  "budgets": [
+                    {
+                      "budget_id": "b_a",
+                      "current_spend_usd": 0.01253,
+                      "cycle_start": null,
+                      "cycle_end": null
+                    }
+                  ],
+                  "retained_cost_usd": 0.01253,
+                  "unpriced_span_count": 0
+                },
+                "delta_usd": 0.0
+              },
+              {
+                "entity_type": "workspace",
+                "entity_id": "ws_integrity_b",
+                "workspace_id": "ws_integrity_b",
+                "status": "INSUFFICIENT_EVIDENCE",
+                "reason_codes": [
+                  "charge_ledger_missing"
+                ],
+                "observed": {
+                  "budgets": [
+                    {
+                      "budget_id": "b_b",
+                      "current_spend_usd": 0.01,
+                      "cycle_start": null,
+                      "cycle_end": null
+                    }
+                  ],
+                  "retained_cost_usd": 0.01,
+                  "unpriced_span_count": 0
+                },
+                "delta_usd": 0.0
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "name": "budget_residual",
+      "report": {
+        "format_version": 1,
+        "started_at": "2026-11-16T11:31:09.699452Z",
+        "finished_at": "2026-11-16T11:31:09.719040Z",
+        "duration_ms": 19.256100000347942,
+        "consistency": "snapshot",
+        "scope": {
+          "workspace": null,
+          "basis": "retained_data"
+        },
+        "counts": {
+          "traces": 2,
+          "spans": 4,
+          "budgets": 2,
+          "history_buckets": 4
+        },
+        "summary": {
+          "MATCH": 4,
+          "REFRESH_REQUIRED": 0,
+          "MISMATCH": 0,
+          "INSUFFICIENT_EVIDENCE": 1
+        },
+        "checks": [
+          {
+            "id": "trace_costs",
+            "status": "MATCH",
+            "checked_count": 2,
+            "matched_count": 2,
+            "reason_codes": [],
+            "details": []
+          },
+          {
+            "id": "orphan_spans",
+            "status": "MATCH",
+            "checked_count": 4,
+            "matched_count": 4,
+            "reason_codes": [],
+            "details": []
+          },
+          {
+            "id": "history_consistency",
+            "status": "MATCH",
+            "checked_count": 4,
+            "matched_count": 4,
+            "reason_codes": [],
+            "details": []
+          },
+          {
+            "id": "processing_completeness",
+            "status": "MATCH",
+            "checked_count": 4,
+            "matched_count": 4,
+            "reason_codes": [],
+            "details": []
+          },
+          {
+            "id": "budget_reconciliation",
+            "status": "INSUFFICIENT_EVIDENCE",
+            "checked_count": 2,
+            "matched_count": 0,
+            "reason_codes": [
+              "charge_ledger_missing"
+            ],
+            "details": [
+              {
+                "entity_type": "workspace",
+                "entity_id": "ws_integrity_a",
+                "workspace_id": "ws_integrity_a",
+                "status": "INSUFFICIENT_EVIDENCE",
+                "reason_codes": [
+                  "charge_ledger_missing"
+                ],
+                "observed": {
+                  "budgets": [
+                    {
+                      "budget_id": "b_a",
+                      "current_spend_usd": 2.61253,
+                      "cycle_start": null,
+                      "cycle_end": null
+                    }
+                  ],
+                  "retained_cost_usd": 0.01253,
+                  "unpriced_span_count": 0
+                },
+                "delta_usd": 2.6
+              },
+              {
+                "entity_type": "workspace",
+                "entity_id": "ws_integrity_b",
+                "workspace_id": "ws_integrity_b",
+                "status": "INSUFFICIENT_EVIDENCE",
+                "reason_codes": [
+                  "charge_ledger_missing"
+                ],
+                "observed": {
+                  "budgets": [
+                    {
+                      "budget_id": "b_b",
+                      "current_spend_usd": 0.01,
+                      "cycle_start": null,
+                      "cycle_end": null
+                    }
+                  ],
+                  "retained_cost_usd": 0.01,
+                  "unpriced_span_count": 0
+                },
+                "delta_usd": 0.0
+              }
+            ]
+          }
+        ]
+      }
+    }
+  ],
+  "checks": {
+    "business_expectations_met": true
+  }
+}

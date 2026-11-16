@@ -39,11 +39,11 @@ import pymongo.database
 
 from src import config
 
-# Workspace rieng cho nguon that, tach khoi ws_banking cua simulator
+# Workspace riêng cho nguồn thật, tách khỏi ws_banking của simulator
 WORKSPACE_OPENCODE = "ws_opencode"
 TAGS = ["opencode", "production"]
 
-# Module-level singleton MongoClient & Database (giong simulator)
+# MongoClient và Database dùng chung ở cấp module (giống simulator)
 CLIENT: pymongo.MongoClient = pymongo.MongoClient(config.MONGO_URI)
 DB: pymongo.database.Database = CLIENT[config.DB_NAME]
 
@@ -71,7 +71,7 @@ def _get_json(base_url: str, path: str, params: dict[str, Any] | None = None) ->
     except urllib.error.HTTPError as exc:
         raise RuntimeError(f"GET {path} -> HTTP {exc.code}") from exc
     except urllib.error.URLError as exc:
-        # Server down/restart giua demo live — watch() phai song sot chu khong crash
+        # Server dừng/khởi động lại giữa demo live — watch() phải tiếp tục chạy thay vì lỗi
         raise RuntimeError(f"GET {path} -> loi ket noi: {exc.reason}") from exc
 
 
@@ -119,7 +119,7 @@ def _get_messages(base_url: str, session_id: str, limit: int = 200) -> list[dict
             break
         seen_cursors.add(nxt)
         cursor = nxt
-    # Sap xep theo time.created de user truoc assistant dung thu tu hoi thoai
+    # Sắp xếp theo time.created để user trước assistant đúng thứ tự hội thoại
     messages.sort(key=lambda m: m.get("time", {}).get("created", 0))
     return messages
 
@@ -156,7 +156,7 @@ def _map_usage(tokens: dict[str, Any]) -> dict[str, int]:
         "cache_write_tokens": _as_int(cache.get("write", 0)),
         "reasoning_tokens": _as_int(tokens.get("reasoning", 0)),
     }
-    # Bat bien kinh te §6: cache_read la tap con cua input
+    # Bất biến kinh tế §6: cache_read là tập con của input
     usage["cache_read_tokens"] = min(usage["cache_read_tokens"], usage["input_tokens"])
     return usage
 
@@ -171,6 +171,8 @@ def _build_llm_span(
     trace_id: str,
     message: dict[str, Any],
     user_text: str,
+    tool_messages: list[dict[str, Any]] | None = None,
+    project_id: str | None = None,
 ) -> dict[str, Any]:
     """1 message assistant -> 1 span LLM chat."""
     model = message.get("model", {}) or {}
@@ -192,7 +194,7 @@ def _build_llm_span(
         "start_time": start_time,
         "end_time": end_time,
         "duration_ms": int(duration_ms),
-        # API khong bao TTFT rieng
+        # API không báo TTFT riêng
         "latency_metrics": {"ttft_ms": 0, "total_ms": int(duration_ms)},
         "model_config": {
             "request_model": str(model.get("id", "unknown")),
@@ -201,14 +203,22 @@ def _build_llm_span(
         "usage": _map_usage(message.get("tokens", {}) or {}),
         "cost_usd": None,
         "io": {
-            "input": {"messages": ([{"role": "user", "content": user_text}] if user_text else [])},
+            "input": {
+                "messages": (
+                    ([{"role": "user", "content": user_text}] if user_text else [])
+                    + list(tool_messages or [])
+                )
+            },
             "output": {
                 "finish_reasons": [message.get("finish", "stop")],
                 "content": _text_of(content),
                 "tool_calls": tool_names,
             },
-            # Cost OpenCode tu tinh, P3/demo 10 doi chieu sau
-            "metadata": {"opencode_reported_cost": message.get("cost")},
+            # Cost OpenCode tự tính, P3/demo 10 đối chiếu sau
+            "metadata": {
+                "opencode_reported_cost": message.get("cost"),
+                **({"project_id": project_id} if project_id else {}),
+            },
         },
         "evaluations": {"status": "pending"},
         "status": {"code": "OK"},
@@ -262,35 +272,44 @@ def _build_trace(
 ) -> tuple[dict[str, Any], list[dict[str, Any]]]:
     """1 session -> 1 trace + spans LLM/TOOL; totals 0 theo D6 de cost_engine $inc."""
     location = session.get("location", {}) or {}
+    project_id = str(location.get("directory", session.get("projectID", "unknown")))
     stime = session.get("time", {}) or {}
     start_time = _millis_to_dt(stime.get("created"))
     end_time = _millis_to_dt(stime.get("updated", stime.get("created")))
     first_llm: str | None = None
     spans: list[dict[str, Any]] = []
     last_user_text = ""
+    turn_tool_messages: list[dict[str, Any]] = []
 
     for msg in messages:
         mtype = msg.get("type", "")
         if mtype == "user":
-            # user text rieng message: nho de gan vao span LLM ke tiep
+            # Nội dung user riêng của message: nhớ để gắn vào span LLM kế tiếp
             text = msg.get("text", "") or _text_of(msg.get("content", []) or [])
             if text:
                 last_user_text = text
+            turn_tool_messages = []
             continue
         if mtype != "assistant":
             continue
         span_id = f"oc_{msg.get('id', 'unknown')}"
         if first_llm is None:
             first_llm = span_id
-        llm = _build_llm_span(span_id, trace_id, msg, last_user_text)
-        last_user_text = ""
+        llm = _build_llm_span(span_id, trace_id, msg, last_user_text, turn_tool_messages, project_id)
         spans.append(llm)
         for part in msg.get("content", []) or []:
             if part.get("type") != "tool":
                 continue
             call_id = str(part.get("id", part.get("callID", "tool")))
-            spans.append(_build_tool_span(f"{span_id}_{call_id}", trace_id, span_id, llm["start_time"], part))
-
+            tool_span = _build_tool_span(f"{span_id}_{call_id}", trace_id, span_id, llm["start_time"], part)
+            spans.append(tool_span)
+            t_name = str(part.get("name", "tool"))
+            t_args = (part.get("state") or {}).get("input", {})
+            t_out = str((part.get("state") or {}).get("output", "") or "")[:600]
+            summary = f"{t_name}({json.dumps(t_args, ensure_ascii=False)})"
+            if t_out:
+                summary += f" -> {t_out}"
+            turn_tool_messages.append({"role": "tool", "content": summary})
     if spans:
         start_time = min(s["start_time"] for s in spans)
         end_time = max(s["end_time"] for s in spans)
@@ -339,12 +358,53 @@ def collect(base_url: str, session_id: str | None = None) -> list[str]:
     trace_id = f"tr_oc_{session_id}"
     messages = _get_messages(base_url, session_id)
     trace, spans = _build_trace(session, messages, trace_id)
+    def persist(mongo_session):
+        existing_trace = DB.traces.find_one({"_id": trace_id}, session=mongo_session)
+        replacement = dict(trace)
+        if existing_trace:
+            replacement["total_tokens"] = existing_trace.get("total_tokens", replacement["total_tokens"])
+            replacement["total_cost_usd"] = existing_trace.get("total_cost_usd", replacement["total_cost_usd"])
+            replacement["has_hallucination"] = bool(existing_trace.get("has_hallucination", False))
 
-    DB.traces.replace_one({"_id": trace_id}, trace, upsert=True)
-    if spans:
-        # Ghi hang loat theo quy uoc §10.2 — idempotent nho _id oc_*
-        ops = [pymongo.ReplaceOne({"_id": s["_id"]}, s, upsert=True) for s in spans]
-        DB.spans.bulk_write(ops, ordered=False)
+        existing_spans = {
+            s["_id"]: s
+            for s in DB.spans.find({"trace_id": trace_id}, session=mongo_session)
+        }
+        updated_spans = []
+        for original in spans:
+            s = dict(original)
+            old = existing_spans.get(s["_id"])
+            if old:
+                if "_applied_cost_usd" in old:
+                    s["_applied_cost_usd"] = old["_applied_cost_usd"]
+                    s["_applied_usage"] = old.get("_applied_usage") or {}
+                elif isinstance(old.get("cost_usd"), (int, float)):
+                    s["_applied_cost_usd"] = old["cost_usd"]
+                    s["_applied_usage"] = old.get("usage") or {}
+                if (isinstance(old.get("cost_usd"), (int, float))
+                        and old.get("usage") == s.get("usage")
+                        and old.get("model_config") == s.get("model_config")
+                        and (old.get("start_time").replace(tzinfo=timezone.utc)
+                             if old.get("start_time") and old["start_time"].tzinfo is None
+                             else old.get("start_time")) == s.get("start_time")):
+                    s["cost_usd"] = old["cost_usd"]
+                    if "pricing_id" in old:
+                        s["pricing_id"] = old["pricing_id"]
+                if (old.get("evaluations") or {}).get("status") == "completed" and old.get("io") == s.get("io"):
+                    s["evaluations"] = old["evaluations"]
+            updated_spans.append(s)
+        if updated_spans:
+            replacement["has_hallucination"] = any(
+                bool(((s.get("evaluations") or {}).get("hallucination") or {}).get("flag"))
+                for s in updated_spans
+            )
+        DB.traces.replace_one({"_id": trace_id}, replacement, upsert=True, session=mongo_session)
+        if updated_spans:
+            ops = [pymongo.ReplaceOne({"_id": s["_id"]}, s, upsert=True) for s in updated_spans]
+            DB.spans.bulk_write(ops, ordered=False, session=mongo_session)
+
+    with DB.client.start_session() as mongo_session:
+        mongo_session.with_transaction(persist, write_concern=pymongo.write_concern.WriteConcern("majority"))
     return [trace_id]
 
 

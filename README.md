@@ -13,7 +13,7 @@
 [![pymongo](https://img.shields.io/badge/pymongo-4.x-4BA758)](https://pymongo.readthedocs.io/)
 [![OTel GenAI](https://img.shields.io/badge/OTel-GenAI-blueviolet)](https://opentelemetry.io/)
 [![OpenInference](https://img.shields.io/badge/OpenInference-compatible-orange)](https://github.com/Arize-ai/openinference)
-[![Status](https://img.shields.io/badge/Status-Week%201%20%E2%80%A2%20In%20Progress-yellow)](./docs/)
+[![Status](https://img.shields.io/badge/Status-P0--P7%20completed-green)](./docs/)
 [![License](https://img.shields.io/badge/License-MIT-green)](./LICENSE)
 
 📚 Đồ án môn học — *Nghiên cứu kiến trúc nền tảng LLM Observability và quản trị chi phí dựa trên MongoDB* (HUIT, 08/10 – 04/11/2026).
@@ -68,6 +68,8 @@ APM truyền thống chỉ biết **HTTP 200 + độ trễ**, nhưng với LLM:
 - 🤖 **Collector OpenCode** — ingest session agent thật → đối chiếu cost tự tính vs OpenCode báo
 - 📊 **Aggregation $percentile & $graphLookup** — P50/P95/P99 latency + TTFT theo model (t-digest) + duyệt đồ thị đệ quy cây trace
 - 🗄️ **Kỹ nghệ NoSQL & Schema Validator** — `$jsonSchema` strict (bắt mã lỗi 121) + 5 chỉ mục compound/partial/TTL + Explain Plan trực quan đối chứng COLLSCAN vs IXSCAN
+- 📈 **Lịch sử chi phí và chất lượng** — materialized view `history_daily` tổng hợp mọi loại span theo ngày UTC, workspace, loại span và model; làm mới thủ công, tách chi phí chưa tính và evaluator.
+- 🔎 **Toàn vẹn dữ liệu** — kiểm tra chỉ đọc trên snapshot MongoDB, đối chiếu trace/span, tham chiếu, materialized view, trạng thái xử lý và ngân sách; xuất kết quả JSON.
 
 
 ---
@@ -89,14 +91,14 @@ flowchart LR
     PIPE --> DEMO["run_demo.py"]
 ```
 
-**Luồng sự kiện (event-driven):** các module giao tiếp **qua MongoDB, không import chéo** nhau.
+**Luồng sự kiện:** các module trao đổi qua MongoDB; `cost_engine` gọi `budget_alert` để cập nhật chi phí và cảnh báo trong cùng transaction.
 
 ```text
 simulator --(insert span, status=pending)--> db.spans
 opencode_collector --(insert span that, tag=opencode)--> db.spans
-db.spans --(change stream: insert)--> eval_worker --($set completed/flag)--> db.spans
-cost_engine: doc span -> $set cost_usd -> $inc trace -> budget_alert.charge()
-budget_alert: $inc current_spend_usd -> alerts insert -> circuit_breaker_open
+db.spans --(change stream + quet pending, claim nguyen tu)--> eval_worker --> completed/flag
+cost_engine: doc usage + model + time -> transaction [span + trace + budget + alerts]
+thieu bang gia: span giu cost_usd=null, bo sung gia roi chay lai
 ```
 
 ---
@@ -112,8 +114,9 @@ Database **`traceleaf`** — toàn bộ dùng **Regular Document Collections**.
 | `model_pricing` | Bảng giá động theo thời gian | `provider`, `model_pattern` (regex), `effective_from/to`, `rates{...}` |
 | `budgets` | Ngân sách theo workspace | `budget_limit_usd`, `current_spend_usd`, `triggered[]`, `circuit_breaker_open` |
 | `alerts` | Lịch sử cảnh báo (sinh runtime) | `level: WARN_50 / WARN_80 / HARD_100 / CIRCUIT_BREAKER` |
+| `history_daily` | Báo cáo dẫn xuất tạo khi làm mới | Bucket theo ngày UTC, workspace, loại span, provider, model và evaluator; metadata lần tổng hợp |
 
-> `alerts` **không có validator và không thuộc 4 collections tạo ở P1** — collection này sinh runtime bởi `budget_alert` (chủ đích thiết kế, xem §6 AGENTS.md).
+> `alerts` **không có validator và không thuộc 4 collections tạo ở P1**. `history_daily` là collection dẫn xuất có validator riêng, được dashboard tạo khi làm mới báo cáo, không thuộc P1 và không thay thế dữ liệu nguồn.
 
 ---
 
@@ -143,6 +146,9 @@ C_span ~ 0.00753 USD  (unit test assert +-1e-5)
 
 Làm tròn **5 chữ số thập phân**, dung sai đối chiếu trace `1e-6`.
 
+Tính phí cần MongoDB replica set hoặc mongos: span, tổng trace, ngân sách và cảnh báo được ghi trong cùng transaction. Span đã có `cost_usd` từ phiên bản cũ được coi là đã tính; nếu dữ liệu cũ từng ghi dở, cần đối chiếu và phục hồi thủ công.
+Khi OpenCode cập nhật usage/model của span đã tính phí, hệ thống giữ contribution đã áp dụng và chỉ cập nhật chênh lệch chi phí/token trong transaction. Khoản giảm không xóa cảnh báo đã phát hoặc tự đóng/mở lại breaker; dữ liệu cũ từng mất dấu khoản đã charge cần đối soát thủ công.
+
 ---
 
 ## 📁 Cấu trúc repo
@@ -150,12 +156,14 @@ Làm tròn **5 chữ số thập phân**, dung sai đối chiếu trace `1e-6`.
 ```text
 traceleaf/
 ├── README.md                    # <-- bạn đang đọc
+├── requirements.txt             # phiên bản phụ thuộc trực tiếp
 ├── .env.example                 # MONGO_URI, DB_NAME, RANDOM_SEED, ...
 ├── .gitignore
 ├── AGENTS.md                    # quy tắc làm việc cho AI agent
 ├── LICENSE                      # MIT
 ├── assets/                      # logo TraceLeaf
 ├── run_demo.py                  # orchestrator end-to-end (P6, ĐÃ CÓ)
+├── run_dashboard.py             # launcher dashboard và OpenCode
 ├── mongo/
 │   ├── 00_reset.js              # drop database (P1)
 │   ├── 01_collections.js        # createCollection + $jsonSchema (P1)
@@ -168,28 +176,34 @@ traceleaf/
 │   ├── opencode_collector.py    # thu session thật từ OpenCode server (P2b)
 │   ├── cost_engine.py           # công thức 4.1-4.4 (P3)
 │   ├── budget_alert.py          # 3 tầng cảnh báo + circuit breaker (P4a)
-│   └── eval_worker.py           # worker NLI/judge bất đồng bộ (P4b)
-│   ├── dashboard.py             # dashboard Flask + SSE realtime (P7, ĐÃ CÓ)
+│   ├── eval_worker.py           # worker NLI/judge bất đồng bộ (P4b)
+│   ├── history_report.py        # báo cáo lịch sử materialized và benchmark cách ly
+│   ├── data_integrity.py        # kiểm tra snapshot chỉ đọc và demo cách ly
+│   └── dashboard.py             # dashboard Flask + SSE realtime (P7, ĐÃ CÓ)
 ├── pipelines/
 │   ├── model_report.js          # $percentile theo model (P5, ĐÃ CÓ)
 │   └── trace_tree.js            # tái lập cây trace (P5, ĐÃ CÓ)
 ├── templates/
-│   └── dashboard.html           # UI dashboard 7 trang (P7, ĐÃ CÓ)
+│   └── dashboard.html           # UI dashboard 9 trang
 ├── static/
 │   ├── dashboard.css            # style ops-console Light-first + dark mode (P7)
 │   └── dashboard.js             # fetch JSON + SSE realtime + router hash (P7)
 ├── tests/
-│   ├── test_opencode_collector.py # 6 case mapping + idempotency + cursor (P2b, ĐÃ CÓ)
+│   ├── test_opencode_collector.py # 7 case mapping + idempotency + cursor + re-ingest (P2b, ĐÃ CÓ)
 │   ├── fixtures/                # snapshot API v2 thật (session + messages)
 │   ├── test_cost_engine.py      # 4 case (P3)
 │   ├── test_eval_worker.py      # NLI deterministic + live Jev-1.14 (P4b, ĐÃ CÓ)
 │   ├── test_dashboard.py        # API + SSE + NoSQL engine stats/explain (P7, ĐÃ CÓ)
+│   ├── test_dashboard_regressions.py # retry ingest và sandbox
+│   ├── test_history_report.py   # báo cáo lịch sử, API và refresh cách ly
+│   ├── test_data_integrity.py   # kiểm thử đối soát snapshot và API
+│   ├── test_run_dashboard.py    # timeout và dừng tiến trình
 │   └── test_budget_alert.py     # ngưỡng 50/80/100 + breaker + semantic loop Jev (P4a, ĐÃ CÓ)
 ├── results/                     # kết quả chạy phục vụ báo cáo (P5-P6)
 └── docs/                        # nghiên cứu, kế hoạch, đề cương
 ```
 
-> Trạng thái hiện tại (W2–W4): Hoàn thành toàn bộ code P0–P7 (15/10/2026). P1 xong; P2b xong (`opencode_collector.py`, OpenCode v2.0.26, `model_pricing.countDocuments() = 7`, live 155 spans tag `opencode`). P2 xong (`--traces 200` trên MongoDB thật: 803 spans, ca `agent_loop` đúng 60 span, deterministic). P4a xong (`src/budget_alert.py` + 8 tests B1–B8 pass trên MongoDB thật, 3 mốc cảnh báo không lặp, circuit breaker ngắt theo span count/burn rate và ngắt sớm semantic loop qua TypeSafe Jev-1.14, xong 13/10-15/10). P3 xong 15/10 (`src/cost_engine.py` + `tests/test_cost_engine.py`: pass 11/11 trên MongoDB thật, C1 = 0.00753; hook `charge()` đã nối P4a; `ws_test_p3` sạch, `ws_banking` nguyên vẹn). P4b xong 15/10 (`src/eval_worker.py` + `tests/test_eval_worker.py`: pass 10/10 trên MongoDB thật, span `pending→completed`, trace cha `has_hallucination:true`, tích hợp TypeSafe Jev-1.14). P5 xong 15/10 (`mongo/02_indexes.js`, `pipelines/model_report.js`, `pipelines/trace_tree.js`, explain before/after chứng minh `totalDocsExamined` giảm rõ rệt, kết quả lưu `results/*.sample.json`). P6 xong 15/10 (`run_demo.py` chạy trọn 10 bước, checklist bước 9 PASS liên tiếp 3 lần). P7 xong 15/10 (dashboard Flask + SSE realtime 7 trang: Overview/Traces/Ảo giác/Ngân sách/Bảng giá/Tối ưu NoSQL/Trực tiếp, API đọc + ghi hạn chế có xác nhận, 17 tests pass). Toàn bộ 55 unit/integration tests pass.
+> Trạng thái hiện tại (W2–W4): Hoàn thành toàn bộ code P0–P7 (15/10/2026). P1 xong; P2b xong (`opencode_collector.py`, OpenCode v2.0.26, `model_pricing.countDocuments() = 7`, live 155 spans tag `opencode`). P2 xong (`--traces 200` trên MongoDB thật: 803 spans, ca `agent_loop` đúng 60 span, deterministic). P4a xong (`src/budget_alert.py` + 10 tests pass trên MongoDB thật, 3 mốc cảnh báo không lặp, circuit breaker ngắt theo span count/burn rate và ngắt sớm semantic loop qua TypeSafe Jev-1.14, xong 13/10-15/10). P3 xong 15/10 (`src/cost_engine.py` + `tests/test_cost_engine.py`: pass 19/19 trên MongoDB thật, C1 = 0.00753; hook `charge()` đã nối P4a; `ws_test_p3` sạch, `ws_banking` nguyên vẹn). P4b xong 15/10 (`src/eval_worker.py` + `tests/test_eval_worker.py`: pass 15/15 trên MongoDB thật, span `pending→completed`, trace cha `has_hallucination:true`, tích hợp TypeSafe Jev-1.14). P5 xong 15/10 (`mongo/02_indexes.js`, `pipelines/model_report.js`, `pipelines/trace_tree.js`, explain before/after chứng minh `totalDocsExamined` giảm rõ rệt, kết quả lưu `results/*.sample.json`). P6 xong 15/10 (`run_demo.py` chạy trọn 10 bước, checklist bước 9 PASS liên tiếp 3 lần). P7 xong 15/10 (dashboard Flask + SSE realtime 7 trang: Overview/Traces/Ảo giác/Ngân sách/Bảng giá/Tối ưu NoSQL/Trực tiếp, API đọc + ghi hạn chế có xác nhận). Toàn bộ 76 unit/integration tests pass.
 
 
 **Vì sao tách `traces` / `spans`?** Một phiên agent dài có hàng trăm span — nhét chung sẽ chạm giới hạn **16MB BSON**.
@@ -202,7 +216,7 @@ traceleaf/
 |---|---|---|
 | MongoDB Community Server | **>= 7.0** (cần `$percentile`) | Khuyến nghị 8.x, chạy service local |
 | mongosh | bản mới | chạy script init/seed |
-| Python | **3.12** | `pip install pymongo python-dotenv pytest flask flask` |
+| Python | **3.12** | `pip install -r requirements.txt` |
 | OpenCode (tùy chọn, P2b) | v2.0.26 (pin) | agent coding OSS = nguồn telemetry thật |
 
 > BẮT BUỘC: **single-node replica set** — Change Streams (eval worker) KHÔNG chạy trên standalone.
@@ -232,11 +246,13 @@ mongosh --quiet --eval "db.hello().isWritablePrimary"  # phải trả true
 ```bash
 cd /d/TraceLeaf
 python -m venv .venv && source .venv/Scripts/activate
-pip install pymongo python-dotenv pytest flask
+pip install -r requirements.txt
 
 cp .env.example .env
 python -c "from src.config import MONGO_URI; print(MONGO_URI)"
 ```
+
+8 biến lõi nằm trong `.env.example`; `OPENROUTER_API_KEY` và `ENABLE_EXTERNAL_EVAL=false` là tùy chọn. Jev mặc định tắt; chỉ bật khi có key và chấp nhận gửi telemetry ra ngoài. Evaluation và semantic có hạn mức riêng: tối đa 3 yêu cầu/60 giây/process mỗi luồng. Demo dùng mock deterministic.
 
 ### 3. Khởi tạo database (P1)
 
@@ -258,10 +274,10 @@ python run_demo.py --step 3   # chạy riêng bước 3 để debug
 
 | Bước | Việc làm | Kỳ vọng |
 |---|---|---|
-| 1 | `reset` + `init` + `seed` | 4 collections + 3 dòng giá + budget 5 USD |
+| 1 | `reset` + `init` + `seed` | 4 collections + 7 dòng giá + budget 5 USD |
 | 2 | Worker + `simulator.generate(200)` | ~600-900 spans; ca loop đúng 60 span |
 | 3 | `cost_engine` duyệt span | In 5 trace đắt nhất; SUM span = trace total |
-| 4 | Budget timeline 50/80/100 | 3 alerts, mỗi mốc đúng 1 lần |
+| 4 | Budget timeline 50/80/100 | Các mốc đã đạt được cảnh báo đúng một lần; demo mặc định chạm 50% |
 | 5 | Circuit breaker | Trace `agent_loop` bị chặn (~span #51) |
 | 6 | Worker | Span `pending -> completed`; trace có `has_hallucination` |
 | 7 | Aggregation | Bảng P50/P95/P99 + cost theo model |
@@ -287,7 +303,9 @@ python run_demo.py --step 3   # chạy riêng bước 3 để debug
 .venv\Scripts\python -m src.dashboard --port 5000   # mở http://127.0.0.1:5000
 ```
 
-7 trang:
+Dashboard chỉ bind loopback. Mọi POST phải dùng JSON và header `X-TraceLeaf-Request: 1`; nếu có Origin, Origin phải khớp. Đây không phải xác thực: tiến trình cục bộ vẫn có thể gọi API.
+
+9 trang:
 1. **Tổng quan** — 6 KPI cards, 4 biểu đồ Chart.js (P50/P95/P99 latency, tokens composition, workload LLM vs Tool, chi phí model), quản trị ngân sách đa workspace, thước đo Trust Score.
 2. **Traces** — Waterfall Gantt Chart (Smart Scale / Real time), Split Inspector 4 tabs (I/O, Tokens & Chi phí công thức 4.1–4.4, Ảo giác, Raw JSON).
 3. **Ảo giác** — Hàng đợi span bị gắn cờ bởi NLI / TypeSafe Jev-1.14 kèm thẩm định Người dùng (Đúng / Sai).
@@ -295,6 +313,26 @@ python run_demo.py --step 3   # chạy riêng bước 3 để debug
 5. **Bảng giá** — Định mức 7 cấu hình giá động theo thời gian kèm Máy tính mô phỏng tương tác (Interactive Cost Playground).
 6. **Tối ưu NoSQL** — Phân tích nén WiredTiger, RAM Partial Index, Explain Plan trực quan đối chứng COLLSCAN vs IXSCAN, Sandbox $jsonSchema strict (mã lỗi 121), và giám sát Oplog Change Streams.
 7. **Trực tiếp** — Tự động bắt telemetry từ phiên OpenCode đang chạy, tính phí và đối chiếu số liệu thời gian thực.
+8. **Lịch sử** — làm mới thủ công materialized view, lọc ngày UTC/workspace/loại span/provider/model, xem chi phí đã tính, token, cache và chất lượng theo evaluator.
+9. **Toàn vẹn dữ liệu** — kiểm tra chỉ đọc theo workspace hoặc toàn hệ thống; xem chi tiết và xuất JSON kết quả đang xem.
+
+Trung tâm đối soát phân biệt **khớp**, **cần làm mới**, **chênh lệch cần kiểm tra** và **chưa đủ dữ liệu kết luận**. Các kết quả dựa trên dữ liệu còn lưu tại một snapshot, không tự sửa dữ liệu. Ngân sách không có sổ charge nên không thể chứng nhận đúng/sai theo chu kỳ từ tổng span; orphan không thể quy về một workspace khi thiếu trace cha.
+Đối soát lịch sử kiểm tra cả dimension trong `_id` và các field top-level dùng để lọc/hiển thị, không xác nhận khớp khi hai biểu diễn này mâu thuẫn.
+
+```powershell
+.venv\Scripts\python -m src.data_integrity --demo --output results/data_integrity.sample.json
+```
+
+Demo tạo và dọn database tạm riêng, không thay đổi database ứng dụng.
+
+Báo cáo Lịch sử tính trên dữ liệu nguồn còn lưu, không cập nhật thời gian thực và không phải sổ kế toán hoặc bản sao lưu. Span chưa có chi phí được đếm riêng; dữ liệu thay đổi hoặc bị TTL xóa sẽ phản ánh sau lần làm mới tiếp theo. Mốc hiển thị là thời điểm bắt đầu tổng hợp, không phải snapshot nhất quán tại một thời điểm.
+Khi có tối đa 4 ngày dữ liệu, biểu đồ dùng cột kèm giá trị để dễ so sánh; ngày không có dữ liệu không được nội suy.
+
+```powershell
+.venv\Scripts\python -m src.history_report --benchmark --output results/history_report.sample.json
+```
+
+Benchmark tạo database tạm cách ly, so sánh số liệu và thời gian đọc nguồn với materialized view; không sửa DB ứng dụng.
 
 Dùng thật với session live:
 
@@ -321,9 +359,9 @@ python run_demo.py
 | Integration | `reset->seed->generate(50)->cost->alerts->worker`; collector 1 session thật | Không exception |
 | E2E | `run_demo.py` toàn bộ | PASS 3 lần liên tiếp |
 
-**Invariant tự động:** SUM cost span = `total_cost_usd` (+-1e-6) · alerts = 3 + breaker · span `pending <= 5s -> completed` · có span `CIRCUIT_OPEN` khi chạy ca loop.
+**Checklist tự động:** validator strict, cấu hình 5 index và `$percentile` · mọi span được tính phí và SUM cost span = `total_cost_usd` (+-1e-6) · alert đúng các ngưỡng đã đạt, không lặp · không còn span `pending`/`processing` · agent loop có 50 span OK và 10 span `CIRCUIT_OPEN`.
 
-> Ngưỡng eval worker: nghiệm thu tay (P4b) **< 2s** kể từ khi span `pending` xuất hiện đến khi `completed`; bất biến tự động của `run_demo` (bước 9) nới **≤ 5s** để chịu jitter.
+Ba ngưỡng 50/80/100 được kiểm thử trên workspace tạm tại bước 9 và trong `tests/test_budget_alert.py`; ngân sách demo 5 USD không nhất thiết chạm đủ ba ngưỡng. Checklist không đo thời gian hoàn tất từng span.
 
 ---
 
@@ -335,7 +373,7 @@ db.spans.createIndex({ trace_id: 1, start_time: 1 });
 db.spans.createIndex({ "evaluations.hallucination.flag": 1, start_time: -1 },
   { partialFilterExpression: { "evaluations.hallucination.flag": true } });
 db.spans.createIndex({ "status.code": 1, start_time: -1 },
-  { partialFilterExpression: { "status.code": { $ne: "OK" } } });
+  { partialFilterExpression: { "status.code": { $in: ["ERROR", "CIRCUIT_OPEN"] } } });
 db.spans.createIndex({ created_at: 1 },
   { expireAfterSeconds: 1209600, partialFilterExpression: { tags: "staging" } });
 ```
@@ -366,7 +404,7 @@ python -m src.opencode_collector --session <id>
 - **Đối chiếu cost:** cost OpenCode lưu vào `io.metadata.opencode_reported_cost`; chênh lệch chỉ đến từ bảng giá.
 - **NLI chấm nội dung thật** qua change streams như thường lệ.
 - **Semantics tokens:** OpenCode v2 báo `input` **không** gồm `cache.read` (khác convention OTel) → collector ghi `input_tokens = input + cache.read`: giữ đúng tổng token tính phí khi đối chiếu cost, vẫn thỏa bất biến `cache_read ≤ input_tokens`.
-- **Biến tùy chọn khi runtime** (ngoài 8 biến `.env`): `OPENCODE_BASE_URL` (mặc định `http://127.0.0.1:4096`), `OPENCODE_SERVER_USERNAME`/`OPENCODE_SERVER_PASSWORD` (HTTP basic auth khi mở server ra ngoài máy cục bộ).
+- **Biến tùy chọn khi runtime** (ngoài 8 biến lõi): `OPENCODE_BASE_URL` (mặc định `http://127.0.0.1:4096`), `OPENCODE_SERVER_USERNAME`/`OPENCODE_SERVER_PASSWORD` (HTTP basic auth khi mở server ra ngoài máy cục bộ).
 
 > OpenCode v2 đổi shape message (phẳng, không còn `{info, parts}`) + prefix `/api/*` — collector viết theo API v2.0.26 đã đối chiếu thật. Fallback luôn sẵn: simulator.
 

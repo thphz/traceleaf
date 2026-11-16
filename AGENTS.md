@@ -32,7 +32,7 @@ Quy tắc xử lý mâu thuẫn: spec code = Kế hoạch triển khai; spec ti�
 - Repo nằm ở `D:\TraceLeaf` (Git Bash: `/d/TraceLeaf`). **Không có** thư mục con `traceleaf/` — vài chỗ trong docs từng ghi `cd /d/TraceLeaf/traceleaf` là đã biết sai (đã sửa 07/10/2026).
 - Python 3.12, venv có sẵn: `source .venv/Scripts/activate`
 - MongoDB Community ≥ 7.0 chạy **single-node replica set** (`?replicaSet=rs0`) — Change Streams KHÔNG chạy trên standalone. Smoke test: `mongosh --quiet --eval "db.hello().isWritablePrimary"` phải trả `true`.
-- Config tập trung ở `.env` (không commit) + `src/config.py`. **Thêm/sửa biến env phải đồng bộ cùng lúc 4 nơi:** `config.py`, `.env`, `.env.example`, đặc tả §5.1 của Kế hoạch triển khai.
+- Config tập trung ở `.env` (không commit) + `src/config.py`. Khi triển khai thay đổi cấu hình, đồng bộ `config.py`, `.env`, `.env.example` và đặc tả §5.1; không commit `.env` hoặc tiết lộ secret.
 
 Lệnh hay dùng:
 
@@ -44,7 +44,7 @@ mongosh "$MONGO_URI" mongo/00_reset.js     # reset DB (thứ tự: 00 → 01 →
 
 ## 4. Trạng thái repo (agent xong phase nào cập nhật mục này)
 
-*Lần cuối cập nhật: 15/10/2026 (P6 nghiệm thu toan bo chuoi demo + audit docs dong bo)*
+*Lần cuối cập nhật: 05/11/2026 (Tối ưu E2E OpenCode + Jev-1.14 + audit docs đồng bộ)*
 
 - ✅ **P0 hoàn thành** — `src/config.py`, `.env`, `.env.example`, khung thư mục.
 - ✅ **P1 hoàn thành (12/10)** — `mongo/00_reset.js`, `01_collections.js` (4 collections + validator strict), `03_seed.js` (giá 2 kỳ + budget 5 USD + trace banking tĩnh); nghiệm thu: pricing = 2, negative test validator 6/6, chạy lại 2 lần không nhân đôi.
@@ -55,17 +55,17 @@ mongosh "$MONGO_URI" mongo/00_reset.js     # reset DB (thứ tự: 00 → 01 →
 - ✅ **P4b hoàn thành (15/10)** — `src/eval_worker.py` (Change Streams + fallback polling 500ms + NLI mock deterministic + judge mẫu 10%) + `tests/test_eval_worker.py`; nghiệm thu trên MongoDB thật: pass 9/9 (5 unit + 4 integration), live span `pending → completed`, `flag: true` → trace cha `has_hallucination: true`, dọn sạch workspace `ws_test_p4b` (0 leftovers), `ws_banking` nguyên vẹn.
 - ✅ **P5 hoàn thành (15/10)** — `mongo/02_indexes.js` (5 chỉ mục: traces compound, spans trace_id, 2 partial, TTL 14 ngày), `pipelines/model_report.js` (aggregation $percentile approximate t-digest P50/P95/P99 duration + TTFT theo model), `pipelines/trace_tree.js` (tái lập cây trace + ước lượng depth); nghiệm thu: explain before/after chứng minh `totalDocsExamined` giảm rõ rệt (traces 2 → 1; spans 157 → 0, stage SORT → FETCH), kết quả mẫu lưu `results/explain_before.sample.json`, `explain_after.sample.json`, `model_report.sample.json`.
 - ✅ **P6 hoàn thành (15/10)** — `run_demo.py` (orchestrator 10 buoc end-to-end, ho tro `--step N`, in bang checklist tong ket buoc 9, luu results/*.sample.json); nghiem thu tren MongoDB that: chay tron 10 buoc khong loi, tat ca 10 tieu chi buoc 9 PASS lien tiep 3 lan chay (deterministic voi seed 42), invariant Σ span cost = trace total (< 1e-6), circuit breaker dung 10 spans CIRCUIT_OPEN, 0 workspace test rac.
-- ✅ **P7 Dashboard & NoSQL Engine (15/10)** — `src/dashboard.py` (Flask + SSE realtime 7 trang: Overview/Traces/Ảo giác/Ngân sách/Bảng giá/Tối ưu NoSQL/Trực tiếp) + `templates/dashboard.html` + `static/dashboard.{css,js}` + `tests/test_dashboard.py`; nghiệm thu: server + API 200, SSE kết nối, full suite pass 55/55 tests (17 dashboard, 10 eval worker, 8 budget alert, 11 cost engine, 9 collector). Tích hợp module NoSQL: Explain Plan benchmark (COLLSCAN vs IXSCAN giảm 38x docs), phân tích bộ nhớ Partial Index, sandbox kiểm thử $jsonSchema bắt lỗi 121, giám sát Oplog Change Streams và toán tử đồ thị `$graphLookup` cho cây trace.
-- ✅ **Tích hợp TypeSafe Jev-1.14 (15/10)** — Model System One qua OpenRouter `/api/alpha/decisions`: thẩm định faithfulness thời gian thực (`noul`/`score`) trong `eval_worker.py` (chi phí $0.042/1M input, $0 output; tự động fallback mock tất định cho CI/demo) và ngắt mạch sớm khi phát hiện chuỗi lặp (`choice`) trong `budget_alert.py`.
+- ✅ **P7 Dashboard & NoSQL Engine (15/10)** — `src/dashboard.py` (Flask + SSE realtime 7 trang: Overview/Traces/Ảo giác/Ngân sách/Bảng giá/Tối ưu NoSQL/Trực tiếp) + `templates/dashboard.html` + `static/dashboard.{css,js}` + `tests/test_dashboard.py`; nghiệm thu: server + API 200, SSE kết nối, full suite pass 76/76 tests (17 dashboard + 4 regressions + 4 launcher, 15 eval worker, 10 budget alert, 19 cost engine, 7 collector). Tích hợp module NoSQL: Explain Plan benchmark (COLLSCAN vs IXSCAN giảm 38x docs), phân tích bộ nhớ Partial Index, sandbox kiểm thử $jsonSchema bắt lỗi 121, giám sát Oplog Change Streams và toán tử đồ thị `$graphLookup` cho cây trace.
+- ✅ **Tích hợp TypeSafe Jev-1.14 (15/10)** — Model System One qua OpenRouter `/api/alpha/decisions`: thẩm định faithfulness thời gian thực (`noul`/`score`) trong `eval_worker.py` (chi phí $0.042/1M input, $0 output; tự động fallback mock tất định cho CI/demo) và ngắt mạch sớm khi phát hiện chuỗi lặp (`choice`) trong `budget_alert.py`. Gia cố hiện tại yêu cầu opt-in, mặc định tắt; kết quả nghiệm thu lịch sử không thay thế test cho thay đổi mới.
 - ✅ **Seed giá OpenRouter (15/10)** — 4 dòng `model_pricing` provider `openrouter` (deepseek-v4.1-flash, muse-spark-1.3, gemini-3.8-flash, glm-5.3-flash) từ `GET /api/v1/models`, hiệu lực từ 15/10 (lookup lấy bản mới nhất khi trùng pattern); pricing seed = 7, checklist P6 cập nhật `== 7`.
-- Docs đã audit 15/10/2026; tồn đọng duy nhất còn lại: đề cương docx/pdf mục 7.1 ghi "sáu tuần, 13/10–23/11/2026" — user sửa tay trước khi nộp (xem ghi chú cuối §10 Kế hoạch chi tiết).
+- Docs đã audit 05/11/2026; tồn đọng duy nhất còn lại: đề cương docx/pdf mục 7.1 ghi "sáu tuần, 13/10–23/11/2026" — user sửa tay trước khi nộp (xem ghi chú cuối §10 Kế hoạch chi tiết).
 
 ## 5. Nguyên tắc bất di bất dịch (vi phạm một điều là phá demo)
 
 1. **Deterministic** — chuỗi `reset → init → seed → simulate → demo` với `RANDOM_SEED=42` cho cùng kết quả mọi lần. Mọi random phải qua seed. Ngoại lệ duy nhất: luồng OpenCode thật (demo live), ghi rõ trong báo cáo.
 2. **Không số điền tay** — mọi số liệu đưa vào báo cáo phải sinh từ script và xuất file vào `results/`.
 3. **Idempotent** — script mongo xóa rồi tạo (drop → create → insert), chạy 2 lần không nhân đôi. Collector: span `_id = "oc_" + messageID/partID`.
-4. **Tách lớp** — simulator / cost_engine / budget_alert / eval_worker giao tiếp **qua MongoDB, không import chéo** (chỉ `config.py` dùng chung).
+4. **Tách lớp** — simulator / cost_engine / budget_alert / eval_worker giao tiếp qua MongoDB, dùng chung `config.py`. Ngoại lệ: `cost_engine` import `budget_alert` để cập nhật span, trace, budget và alerts trong cùng transaction.
 5. **Không hardcode** — URI, tên DB, ngưỡng, sample rate… tất cả qua `config.py`.
 6. **Nghiệm thu bằng lệnh** — mỗi phase có lệnh kiểm tra cụ thể (§8); chưa pass thì không sang phase sau.
 
@@ -78,7 +78,7 @@ mongosh "$MONGO_URI" mongo/00_reset.js     # reset DB (thứ tự: 00 → 01 →
 - **Circuit breaker:** ngắt khi trace ≥ 50 span (`CIRCUIT_BREAKER_MAX_SPANS=50`). Ca `agent_loop` kết thúc với tổng **60 span** (50 OK + 10 `CIRCUIT_OPEN`) — phương án đã chốt, đừng đổi lại thành "dừng ở span 51".
 - **Worker:** span ghi với `evaluations.status: "pending"` → NLI chấm 100% lưu lượng (mock deterministic theo seed) → LLM-judge lấy mẫu 10% → `$set completed`. Nếu `flag: true` → `$set has_hallucination: true` trên **trace cha**.
 - **4 collections có validator từ P1:** `traces`, `spans`, `model_pricing`, `budgets`. `alerts` sinh runtime bởi `budget_alert` (không validator) — đây là chủ đích, đừng "bổ sung" vào P1.
-- `.env` có đúng 8 biến: `MONGO_URI, DB_NAME, RANDOM_SEED, BUDGET_LIMIT_USD, ALERT_THRESHOLDS, CIRCUIT_BREAKER_MAX_SPANS, JUDGE_SAMPLE_RATE, NLI_MODEL_NAME`.
+- 8 biến lõi: `MONGO_URI, DB_NAME, RANDOM_SEED, BUDGET_LIMIT_USD, ALERT_THRESHOLDS, CIRCUIT_BREAKER_MAX_SPANS, JUDGE_SAMPLE_RATE, NLI_MODEL_NAME`. Tùy chọn: `OPENROUTER_API_KEY` và `ENABLE_EXTERNAL_EVAL=false`; Jev chỉ bật khi chủ động đồng ý, tối đa 3 yêu cầu/60 giây/process riêng cho evaluation và semantic. Bật Jev gửi telemetry ra ngoài; demo dùng mock deterministic.
 
 ## 7. Quy ước code & git
 
@@ -126,7 +126,7 @@ mongosh "$MONGO_URI" mongo/00_reset.js     # reset DB (thứ tự: 00 → 01 →
    - [ ] Ngưỡng `50/80/100`, `CIRCUIT_BREAKER_MAX_SPANS=50`, `JUDGE_SAMPLE_RATE=0.10` khớp giữa `.env.example` ↔ `config.py` ↔ README ↔ đặc tả module
    - [ ] Danh sách 5 chỉ mục (traces compound; spans `trace_id`; 2 partial; TTL 14 ngày) giống nhau ở README + Kế hoạch chi tiết §4.5 + Kế hoạch triển khai §5.8
    - [ ] Timeline `08/10 – 04/11` và phân công Phát/Vinh/Quân không lệch giữa 3 file
-   - [ ] 8 biến `.env.example` = đặc tả §5.1 Kế hoạch triển khai
+   - [ ] 8 biến lõi và hai biến tùy chọn `.env.example` = đặc tả §5.1 Kế hoạch triển khai
    - [ ] Cây repo thật = cây ở README (Cấu trúc repo) = §3 Kế hoạch triển khai
    - [ ] Số collections (4 có validator + `alerts` runtime) thống nhất giữa README + Kế hoạch chi tiết §4.1
 3. **Sửa đồng bộ tất cả file bị ảnh hưởng** — mỗi file docs có vai trò riêng (§2), cập nhật đúng chỗ nó nói về nội dung đó.

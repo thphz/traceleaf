@@ -9,6 +9,8 @@ Dac ta:
 from datetime import datetime, timedelta, timezone
 import json
 import os
+import threading
+import time
 from typing import Any
 import urllib.request
 import urllib.error
@@ -17,12 +19,46 @@ from pymongo import MongoClient, ReturnDocument
 
 from src import config
 
-# Spec §5.6.1: nguong burn rate = budget_limit / 10 moi phut
+# Spec §5.6.1: ngưỡng burn rate = budget_limit / 10 mỗi phút
 BURN_RATE_DIVISOR = 10
 
-# Module-level singleton MongoClient theo AGENTS §10.2
+# MongoClient dùng chung ở cấp module theo AGENTS §10.2
 CLIENT: MongoClient = MongoClient(config.MONGO_URI)
 DB = CLIENT[config.DB_NAME]
+
+
+class SlidingWindowRateLimiter:
+    """Rate limiter thread-safe dung sliding window (mac dinh 3 calls / 60s / process)."""
+
+    def __init__(self, max_calls: int = 3, window_seconds: float = 60.0):
+        self.max_calls = max_calls
+        self.window_seconds = window_seconds
+        self._timestamps: list[float] = []
+        self._lock = threading.Lock()
+
+    def acquire(self) -> bool:
+        with self._lock:
+            now = time.monotonic()
+            cutoff = now - self.window_seconds
+            self._timestamps = [t for t in self._timestamps if t > cutoff]
+            if len(self._timestamps) >= self.max_calls:
+                return False
+            self._timestamps.append(now)
+            return True
+
+    def reset(self) -> None:
+        with self._lock:
+            self._timestamps.clear()
+
+
+RATE_LIMITER = SlidingWindowRateLimiter(
+    max_calls=getattr(config, "EXTERNAL_EVAL_MAX_CALLS", 3),
+    window_seconds=getattr(config, "EXTERNAL_EVAL_WINDOW_S", 60.0),
+)
+_last_rl_log: float = 0.0
+_last_err_log: float = 0.0
+_log_lock = threading.Lock()
+
 
 
 def _level_name(t: float) -> str:
@@ -32,7 +68,8 @@ def _level_name(t: float) -> str:
     return "HARD_100"
 
 
-def charge(workspace: str, amount_usd: float, *, trace_id: str | None = None) -> list[str]:
+def charge(workspace: str, amount_usd: float, *, trace_id: str | None = None,
+           _db=None, _session=None, _breaker_reason: str | None = None) -> list[str]:
     """Tru chi phi vao ngan sach workspace va kiem tra nguong canh bao.
 
     Args:
@@ -46,13 +83,15 @@ def charge(workspace: str, amount_usd: float, *, trace_id: str | None = None) ->
     if amount_usd < 0:
         raise ValueError(f"amount_usd khong duoc am, nhan {amount_usd}")
 
-    # Tang 1: Cap nhat nguyen tu current_spend_usd va lay doc sau cap nhat
-    doc = DB.budgets.find_one_and_update(
+    db = DB if _db is None else _db
+    doc = db.budgets.find_one_and_update(
         {"workspace_id": workspace},
         {"$inc": {"current_spend_usd": amount_usd}},
-        return_document=ReturnDocument.AFTER,
+        return_document=ReturnDocument.AFTER, session=_session,
     )
     if doc is None:
+        if _session is not None:
+            raise ValueError(f"Unknown workspace: {workspace}")
         print(f"[WARN] Unknown workspace: {workspace}")
         return []
 
@@ -62,14 +101,14 @@ def charge(workspace: str, amount_usd: float, *, trace_id: str | None = None) ->
 
     fired_levels: list[str] = []
 
-    # Tang 2: Kiem tra cac moc canh bao theo thu tu tang dan
+    # Tầng 2: Kiểm tra các mốc cảnh báo theo thứ tự tăng dần
     for t in sorted(config.ALERT_THRESHOLDS):
         if ratio + 1e-9 >= t:
             level = _level_name(t)
-            # Cap nhat co dieu kien de dam bao moi level chi duoc ban dung 1 lan
-            res = DB.budgets.update_one(
+            # Cập nhật có điều kiện để đảm bảo mỗi level chỉ được bắn đúng 1 lần
+            res = db.budgets.update_one(
                 {"workspace_id": workspace, "triggered": {"$ne": level}},
-                {"$push": {"triggered": level}},
+                {"$push": {"triggered": level}}, session=_session,
             )
             if res.modified_count == 1:
                 fired_levels.append(level)
@@ -82,25 +121,30 @@ def charge(workspace: str, amount_usd: float, *, trace_id: str | None = None) ->
                     "spend_usd": round(current_spend, 5),
                     "limit_usd": budget_limit,
                     "message": msg,
-                    "at": datetime.now(timezone.utc),  # Runtime metadata, loai khoi kiem tra tinh tat dinh
+                    "at": datetime.now(timezone.utc),  # Runtime metadata, loại khỏi kiểm tra tính tất định
                 }
-                DB.alerts.insert_one(alert_doc)
-                print(msg)
+                db.alerts.insert_one(alert_doc, session=_session)
+                if _session is None:
+                    print(msg)
 
-    # Tang 3 (Circuit Breaker theo so span va Early Semantic Loop): kiem tra trace hien tai
-    if trace_id is not None:
-        ok_spans = DB.spans.count_documents({
-            "trace_id": trace_id,
-            "status.code": {"$ne": "CIRCUIT_OPEN"},
-        })
-        if ok_spans >= config.CIRCUIT_BREAKER_MAX_SPANS:
-            trip(workspace, "span_count_exceeded")
-        elif ok_spans >= 10:
-            # TypeSafe Jev-1.14 Primitive Choice: Early Circuit Breaker khi phat hien loop vo han
-            if check_semantic_loop_with_jev(trace_id):
-                trip(workspace, "semantic_loop_detected")
-
+    reason = _breaker_reason
+    if _session is None and trace_id is not None:
+        reason = breaker_reason(trace_id)
+    if reason:
+        trip(workspace, reason, _db=db, _session=_session)
     return fired_levels
+
+
+def breaker_reason(trace_id: str) -> str | None:
+    """Evaluate the external semantic service outside transaction retries."""
+    ok_spans = DB.spans.count_documents({
+        "trace_id": trace_id, "status.code": {"$ne": "CIRCUIT_OPEN"},
+    })
+    if ok_spans >= config.CIRCUIT_BREAKER_MAX_SPANS:
+        return "span_count_exceeded"
+    if ok_spans >= 10 and check_semantic_loop_with_jev(trace_id):
+        return "semantic_loop_detected"
+    return None
 
 
 def check_semantic_loop_with_jev(trace_id: str) -> bool:
@@ -109,22 +153,39 @@ def check_semantic_loop_with_jev(trace_id: str) -> bool:
     Dung primitive choice cua TypeSafe de danh gia:
     ['progressing', 'stuck_loop'] voi chi phi $0.042/1M input, $0 output.
     """
-    # Du lieu mo phong hoac test tuan thu tinh tat dinh (AGENTS.md §5 & §6), bo qua goi API ngoai
+    global _last_rl_log, _last_err_log
+    # 1. Kiểm tra opt-in từ config (mặc định: False)
+    if not getattr(config, "ENABLE_EXTERNAL_EVAL", False):
+        return False
+
+    # 2. Dữ liệu mô phỏng hoặc test tuân thủ tính tất định (AGENTS.md §5 & §6), bỏ qua gọi API ngoài
     if trace_id.startswith("tr_sim_") or trace_id.startswith("tr_test_"):
         return False
-    api_key = os.getenv("OPENROUTER_API_KEY")
+    api_key = config.OPENROUTER_API_KEY
     if not api_key:
         return False
 
     spans = list(
         DB.spans.find({"trace_id": trace_id}, {"operation_name": 1, "name": 1, "status": 1})
-        .sort("start_time", 1)
+        .sort([("start_time", -1), ("_id", -1)])
         .limit(20)
     )
     if len(spans) < 10:
         return False
 
-    names = [s.get("operation_name") or s.get("name") or "op" for s in spans]
+    # 3. Kiểm tra rate limiter an toàn luồng theo process (sau khi thỏa điều kiện spans >= 10, trước khi gọi HTTP)
+    if not RATE_LIMITER.acquire():
+        now = time.monotonic()
+        with _log_lock:
+            if now - _last_rl_log >= 10.0:
+                _last_rl_log = now
+                print(
+                    f"[budget_alert] Semantic loop rate limit active "
+                    f"({RATE_LIMITER.max_calls}/{int(RATE_LIMITER.window_seconds)}s). Fallback to span count."
+                )
+        return False
+
+    names = [s.get("operation_name") or s.get("name") or "op" for s in reversed(spans)]
     summary = " -> ".join(names[-12:])
 
     req_body = {
@@ -158,7 +219,12 @@ def check_semantic_loop_with_jev(trace_id: str) -> bool:
             data = json.loads(resp.read().decode("utf-8"))
             choice = data.get("answers", {}).get("loop_status", {}).get("choice")
             return choice == "stuck_loop"
-    except Exception:
+    except Exception as exc:
+        now = time.monotonic()
+        with _log_lock:
+            if now - _last_err_log >= 10.0:
+                _last_err_log = now
+                print(f"[budget_alert] Semantic loop API unavailable ({type(exc).__name__}). Fallback to span count.")
         return False
 
 
@@ -170,15 +236,16 @@ def is_open(workspace: str) -> bool:
     return bool(doc.get("circuit_breaker_open", False))
 
 
-def trip(workspace: str, reason: str) -> None:
+def trip(workspace: str, reason: str, *, _db=None, _session=None) -> None:
     """Kich hoat circuit breaker cho workspace, ghi alert va log."""
-    budget_doc = DB.budgets.find_one_and_update(
+    db = DB if _db is None else _db
+    budget_doc = db.budgets.find_one_and_update(
         {"workspace_id": workspace, "circuit_breaker_open": {"$ne": True}},
         {
             "$set": {"circuit_breaker_open": True},
             "$push": {"triggered": "CIRCUIT_BREAKER"},
         },
-        return_document=ReturnDocument.AFTER,
+        return_document=ReturnDocument.AFTER, session=_session,
     )
     if budget_doc is not None:
         msg = f"[CIRCUIT BREAKER] {workspace} tripped: {reason}"
@@ -194,10 +261,11 @@ def trip(workspace: str, reason: str) -> None:
             "limit_usd": limit_usd,
             "reason": reason,
             "message": msg,
-            "at": datetime.now(timezone.utc),  # Runtime metadata, loai khoi kiem tra tinh tat dinh
+            "at": datetime.now(timezone.utc),  # Runtime metadata, loại khỏi kiểm tra tính tất định
         }
-        DB.alerts.insert_one(alert_doc)
-        print(msg)
+        db.alerts.insert_one(alert_doc, session=_session)
+        if _session is None:
+            print(msg)
 
 
 
@@ -222,7 +290,7 @@ def check_burn_rate(
         return False
 
     if until is None:
-        # Mac dinh moc den la start_time moi nhat cua span da tinh phi de giu tinh tat dinh
+        # Mặc định mốc đến là start_time mới nhất của span đã tính phí để giữ tính tất định
         latest_span = DB.spans.find_one(
             {"trace_id": {"$in": trace_ids}, "cost_usd": {"$type": "number"}},
             sort=[("start_time", -1)],

@@ -1,6 +1,6 @@
-/* TraceLeaf Dashboard — Modern LLM Observability Client
- * Vanilla ES6+, Chart.js integration, Waterfall Timeline & Split Inspector,
- * Realtime Change Streams SSE, URL Hash Router, Non-blocking Modals & Toasts.
+/* TraceLeaf Dashboard — Giao diện quan sát LLM
+ * JavaScript ES6+, tích hợp Chart.js, dòng thời gian Waterfall và bảng chi tiết,
+ * SSE Change Streams thời gian thực, điều hướng bằng URL hash, hộp thoại và thông báo không chặn.
  */
 "use strict";
 
@@ -12,7 +12,7 @@ const fmtT = (iso) => {
   return d.toLocaleString("vi-VN");
 };
 
-// UI Badge Generators
+// Tạo nhãn trạng thái giao diện
 function pill(text, kind) {
   return `<span class="badge badge-${kind}">${text}</span>`;
 }
@@ -35,7 +35,7 @@ function kindPill(kind) {
   return `<span class="badge badge-chain">${k || "SPAN"}</span>`;
 }
 
-// --- Notification Toast & Confirmation Modal ---
+// --- Thông báo và hộp thoại xác nhận ---
 function showToast(message, type = "info") {
   const box = $("toastBox");
   if (!box) return;
@@ -76,14 +76,16 @@ function showConfirm(title, message, onConfirm) {
   };
 }
 
-// --- Navigation & URL Hash Router ---
+// --- Điều hướng và URL hash ---
 const PAGE_TITLES = {
   overview: "Tổng quan hệ thống",
+  history: "Lịch sử chi phí & chất lượng",
   traces: "Truy vết Traces & Spans",
   hal: "Hàng đợi kiểm duyệt ảo giác",
   budget: "Ngân sách & Guardrails",
   pricing: "Bảng giá & Mô phỏng",
   nosql: "Tối ưu hóa MongoDB & Phân tích NoSQL",
+  integrity: "Toàn vẹn dữ liệu",
   live: "Phiên trực tiếp OpenCode",
 };
 
@@ -121,7 +123,7 @@ function handleHashChange() {
     openTrace(traceId);
     return;
   }
-  if (["overview", "traces", "hal", "budget", "pricing", "nosql", "live"].includes(hash)) {
+  if (["overview", "history", "traces", "hal", "budget", "pricing", "nosql", "integrity", "live"].includes(hash)) {
     switchPage(hash, false);
   } else {
     switchPage("overview", false);
@@ -136,13 +138,14 @@ $("nav").addEventListener("click", (e) => {
 
 window.addEventListener("hashchange", handleHashChange);
 
-// --- Theme Switcher ---
+// --- Chuyển giao diện sáng tối ---
 $("theme").addEventListener("click", () => {
   const dark = document.documentElement.dataset.theme !== "dark";
   document.documentElement.dataset.theme = dark ? "dark" : "";
   localStorage.setItem("tl-theme", dark ? "dark" : "");
   updateThemeButton(dark);
   if (window._reportData) renderCharts(window._reportData, window._overviewData);
+  if (activePage() === "history" && _historyData) renderHistoryCharts(_historyData);
 });
 
 function updateThemeButton(isDark) {
@@ -162,7 +165,7 @@ if (localStorage.getItem("tl-theme") === "dark") {
   updateThemeButton(true);
 }
 
-// Fallback Drawer close
+// Đóng ngăn dự phòng
 $("drawerClose").addEventListener("click", () => $("drawer").classList.remove("open"));
 function openDrawer(title, html) {
   $("drawerTitle").textContent = title || "Chi tiết";
@@ -170,7 +173,7 @@ function openDrawer(title, html) {
   $("drawer").classList.add("open");
 }
 
-// --- Overview: Metrics, Charts, Top Traces, Alerts ---
+// --- Tổng quan: chỉ số, biểu đồ, trace nổi bật, cảnh báo ---
 let _chartLatency = null;
 let _chartTokens = null;
 let _chartWorkload = null;
@@ -195,7 +198,7 @@ async function loadOverview() {
     const trustScorePct = health.trust_score_pct ?? 100;
     const totalCostUsd = tok.total_cost_usd ?? (b.spend_usd ?? 0);
 
-    // Update Top Header badges
+    // Cập nhật nhãn trên đầu trang
     if ($("cacheSavingsBadge")) $("cacheSavingsBadge").textContent = `${cacheHitPct}%`;
     if ($("headerBreakerBadge")) {
       const isBreakerOpen = allBudgets.some((bg) => bg.breaker_open) || b.breaker_open;
@@ -203,7 +206,7 @@ async function loadOverview() {
       $("headerBreakerBadge").className = `badge ${isBreakerOpen ? "badge-danger" : "badge-success"}`;
     }
 
-    // 1. KPI Cards (6 comprehensive metric cards)
+    // 1. Thẻ KPI (6 chỉ số tổng hợp)
     $("kpis").innerHTML = [
       { title: "Tổng số Traces", val: (c.traces ?? 0).toLocaleString(), sub: "Phiên hội thoại & chuỗi tác vụ" },
       { title: "Tổng số Spans", val: (c.spans ?? 0).toLocaleString(), sub: `${c.completed ?? 0} hoàn tất · ${c.pending ?? 0} chờ` },
@@ -222,7 +225,7 @@ async function loadOverview() {
       )
       .join("");
 
-    // 2. Multi-Workspace Budget Box
+    // 2. Bảng ngân sách nhiều workspace
     $("budgetBox").innerHTML = `
       <div style="display:flex; flex-direction:column; gap:12px;">
         ${allBudgets
@@ -249,7 +252,7 @@ async function loadOverview() {
       </div>
     `;
 
-    // 3. Health & Trust Score Box
+    // 3. Bảng điểm sức khỏe và độ tin cậy
     const avgScore = health.avg_hallucination_score ?? 0;
     const scoreColor = avgScore >= 0.7 ? "var(--danger)" : avgScore >= 0.3 ? "var(--warn)" : "var(--primary)";
     $("healthBox").innerHTML = `
@@ -284,7 +287,7 @@ async function loadOverview() {
       </div>
     `;
 
-    // 4. Top Expensive Traces
+    // 4. Các trace tốn kém nhất
     $("topBox").innerHTML = `
       <table>
         <thead>
@@ -318,7 +321,7 @@ async function loadOverview() {
       r.addEventListener("click", () => openTrace(r.dataset.trace))
     );
 
-    // 5. Recent Alerts Table
+    // 5. Bảng cảnh báo gần đây
     $("alertsBox").innerHTML = `
       <table>
         <thead>
@@ -350,10 +353,10 @@ async function loadOverview() {
         </tbody>
       </table>`;
 
-    // 6. Render Model Report Table
+    // 6. Hiển thị bảng báo cáo model
     renderReportTable(reportData);
 
-    // 7. Render All 4 Charts
+    // 7. Hiển thị cả 4 biểu đồ
     renderCharts(reportData, overviewData);
 
     refreshIcons();
@@ -417,7 +420,7 @@ function renderCharts(rep, overviewData) {
   const tok = overviewData.token_economics || {};
   const workload = overviewData.workload || [];
 
-  // Check if Chart.js is loaded
+  // Kiểm tra Chart.js đã được tải chưa
   if (typeof Chart === "undefined") {
     const latFall = $("tableLatencyFallback");
     const costFall = $("tableCostFallback");
@@ -434,7 +437,7 @@ function renderCharts(rep, overviewData) {
     return;
   }
 
-  // 1. Latency Chart (chartLatency)
+  // 1. Biểu đồ độ trễ (chartLatency)
   const ctxLat = $("chartLatency");
   if (ctxLat) {
     if (_chartLatency) _chartLatency.destroy();
@@ -486,7 +489,7 @@ function renderCharts(rep, overviewData) {
     });
   }
 
-  // 2. Tokens Composition Doughnut Chart (chartTokens)
+  // 2. Biểu đồ vành khuyên thành phần token (chartTokens)
   const ctxTok = $("chartTokens");
   if (ctxTok) {
     if (_chartTokens) _chartTokens.destroy();
@@ -529,7 +532,7 @@ function renderCharts(rep, overviewData) {
     });
   }
 
-  // 3. Agent Workload Distribution Chart (chartWorkload)
+  // 3. Biểu đồ phân bố tải agent (chartWorkload)
   const ctxWorkload = $("chartWorkload");
   if (ctxWorkload) {
     if (_chartWorkload) _chartWorkload.destroy();
@@ -567,7 +570,7 @@ function renderCharts(rep, overviewData) {
     });
   }
 
-  // 4. Cost Distribution Chart (chartCost)
+  // 4. Biểu đồ phân bố chi phí (chartCost)
   const ctxCost = $("chartCost");
   if (ctxCost) {
     if (_chartCost) _chartCost.destroy();
@@ -633,7 +636,7 @@ function renderCharts(rep, overviewData) {
   }
 }
 
-// --- Traces & Waterfall Gantt Chart ---
+// --- Trace và biểu đồ Gantt Waterfall ---
 async function loadTraces() {
   const p = new URLSearchParams({
     workspace: $("fWorkspace").value.trim(),
@@ -701,18 +704,18 @@ $("fReset").addEventListener("click", () => {
   loadTraces();
 });
 
-// --- Waterfall Gantt Viewer & Split Inspector ---
+// --- Trình xem Gantt Waterfall và bảng chi tiết ---
 let _currentTrace = null;
 let _currentSpans = [];
 let _activeSpan = null;
 let _currentTab = "io";
 
-async function openTrace(id) {
+async function openTrace(id, targetSpanId = null, targetTab = null) {
   const ov = $("waterfallOverlay");
   if (!ov) return;
   ov.style.display = "flex";
 
-  $("wfTree").innerHTML = `<div class="loading-state">Đang nạp dữ liệu Waterfall cho ${id}…</div>`;
+  $("wfTree").innerHTML = `<div class="loading-state">Đang nạp dữ liệu Waterfall cho ${escapeHtml(id)}…</div>`;
   $("inspectorBody").innerHTML = `<div class="empty-inspector"><span>Đang nạp thông tin span…</span></div>`;
 
   try {
@@ -724,7 +727,13 @@ async function openTrace(id) {
     }
     _currentTrace = d.trace;
     _currentSpans = d.spans || [];
-    renderWaterfall(_currentTrace, _currentSpans);
+    if (targetTab) {
+      _currentTab = targetTab;
+      document.querySelectorAll("#inspectorTabs .tab-btn").forEach((x) => {
+        x.classList.toggle("active", x.dataset.tab === targetTab);
+      });
+    }
+    renderWaterfall(_currentTrace, _currentSpans, targetSpanId);
     history.replaceState(null, null, `#trace/${encodeURIComponent(id)}`);
   } catch (err) {
     showToast("Lỗi tải trace: " + err.message, "error");
@@ -749,7 +758,7 @@ $("btnCopyTraceId").addEventListener("click", () => {
   }
 });
 
-// Inspector tabs navigation
+// Điều hướng các tab chi tiết
 $("inspectorTabs").addEventListener("click", (e) => {
   const b = e.target.closest("button");
   if (!b || !b.dataset.tab) return;
@@ -777,12 +786,13 @@ function setupWaterfallScaleControls() {
 }
 setupWaterfallScaleControls();
 
-function renderWaterfall(trace, spans) {
+function renderWaterfall(trace, spans, targetSpanId = null) {
   $("wfTraceId").textContent = trace._id;
   $("wfStatusBadge").textContent = (trace.status || "OK").toUpperCase();
   $("wfStatusBadge").className = `badge ${trace.status === "success" || trace.status === "OK" ? "badge-success" : "badge-danger"}`;
   $("wfWorkspace").textContent = trace.workspace_id || "-";
-  $("wfDuration").textContent = (trace.duration_ms || 0).toLocaleString() + " ms";
+  const durMs = trace.duration_ms || 0;
+  $("wfDuration").textContent = durMs >= 1000 ? `${(durMs / 1000).toFixed(2)}s (${durMs} ms)` : `${durMs} ms`;
   $("wfCost").textContent = "$" + fmt$(trace.total_cost_usd);
   $("wfSpanCount").textContent = spans.length;
 
@@ -794,12 +804,12 @@ function renderWaterfall(trace, spans) {
   const traceStart = new Date(trace.start_time).getTime();
   const totalExecutionDur = Math.max(1, spans.reduce((acc, s) => acc + (s.duration_ms || 0), 0));
 
-  // Sync scale toggle buttons
+  // Đồng bộ các nút chuyển thang đo
   document.querySelectorAll("#wfScaleMode .segment-btn").forEach((b) => {
     b.classList.toggle("active", b.dataset.scale === _wfScale);
   });
 
-  // Update ruler
+  // Cập nhật thước đo
   if (_wfScale === "smart") {
     $("wfRulerMid").textContent = "Active: " + (totalExecutionDur / 1000).toFixed(1) + "s";
     $("wfRulerEnd").textContent = "Phiên: " + (totalDur / 1000).toFixed(1) + "s";
@@ -808,7 +818,7 @@ function renderWaterfall(trace, spans) {
     $("wfRulerEnd").textContent = totalDur.toLocaleString() + " ms";
   }
 
-  // Build tree rows
+  // Tạo các hàng trong cây
   let runningExecOffset = 0;
 
   $("wfTree").innerHTML = spans
@@ -821,13 +831,13 @@ function renderWaterfall(trace, spans) {
       let widthPct = 0;
 
       if (_wfScale === "smart") {
-        // Smart scale: Space spans proportionally across execution time with minimum 4% bar width
+        // Thang thông minh: phân bố span theo thời gian chạy, thanh rộng tối thiểu 4%
         const durShare = spanDur / totalExecutionDur;
         leftPct = Math.min(94, (runningExecOffset / totalExecutionDur) * 88);
         widthPct = Math.max(4.0, Math.min(100 - leftPct, durShare * 88));
         runningExecOffset += spanDur;
       } else {
-        // Real scale: 100% exact time
+        // Thang thực: thời gian chính xác 100%
         leftPct = Math.min(96, (offsetMs / totalDur) * 100);
         widthPct = Math.max(1.5, Math.min(100 - leftPct, (spanDur / totalDur) * 100));
       }
@@ -842,7 +852,7 @@ function renderWaterfall(trace, spans) {
         <span class="wf-span-idx">#${idx + 1}</span>
         <div class="wf-span-info" style="padding-left: ${depthIndent}px;">
           ${kindPill(s.span_kind)}
-          <span class="wf-span-name" title="${s._id}">${s.operation_name || s._id}</span>
+          <span class="wf-span-name" title="${escapeHtml(s.name || s._id)}">${escapeHtml(s.span_kind === "TOOL" && s.name && s.name !== s.operation_name ? `${s.operation_name} (${s.name})` : s.operation_name || s.name || s._id)}</span>
           ${hasHal ? '<span class="badge badge-danger" title="Phát hiện ảo giác">⚑</span>' : ""}
         </div>
         <div class="wf-gantt-track">
@@ -868,9 +878,19 @@ function renderWaterfall(trace, spans) {
     });
   });
 
-  // Automatically select first span
+  // Chọn targetSpanId nếu có, nếu không chọn span LLM đầu tiên có nội dung hoặc span đầu tiên
   if (spans.length > 0) {
-    const firstRow = document.querySelector('.wf-span-row[data-idx="0"]');
+    let targetIdx = 0;
+    if (targetSpanId) {
+      const foundIdx = spans.findIndex((s) => s._id === targetSpanId);
+      if (foundIdx >= 0) targetIdx = foundIdx;
+    } else {
+      const llmWithTextIdx = spans.findIndex(
+        (s) => s.span_kind === "LLM" && s.io && s.io.output && String(s.io.output.content || "").trim().length > 0
+      );
+      if (llmWithTextIdx >= 0) targetIdx = llmWithTextIdx;
+    }
+    const firstRow = document.querySelector(`.wf-span-row[data-idx="${targetIdx}"]`);
     if (firstRow) firstRow.click();
   }
 
@@ -1114,7 +1134,7 @@ function renderIoChat(span) {
 
   html += `<div class="chat-thread">`;
 
-  // 1. Parse and render input messages
+  // 1. Phân tích và hiển thị các thông điệp đầu vào
   const inp = span.io?.input;
   if (inp) {
     if (Array.isArray(inp.messages)) {
@@ -1167,7 +1187,7 @@ function renderIoChat(span) {
     }
   }
 
-  // 2. Parse and render output
+  // 2. Phân tích và hiển thị đầu ra
   const out = span.io?.output;
   if (out) {
     let outText = "";
@@ -1217,15 +1237,31 @@ function renderIoChat(span) {
 
             ${toolCalls
               .map((tc) => {
-                const fn = tc.function || tc;
-                const args = typeof fn.arguments === "string" ? fn.arguments : JSON.stringify(fn.arguments, null, 2);
+                const isStr = typeof tc === "string";
+                const fn = isStr ? { name: tc } : tc.function || tc || {};
+                const toolName = fn.name || tc.name || (isStr ? tc : "tool");
+                let rawArgs = fn.arguments !== undefined ? fn.arguments : tc.arguments;
+                if (rawArgs === undefined && Array.isArray(_currentSpans)) {
+                  const childTool = _currentSpans.find(
+                    (s) => s.parent_span_id === span._id && s.span_kind === "TOOL" && (s.name === toolName || !toolName)
+                  );
+                  if (childTool && childTool.io && childTool.io.input) {
+                    rawArgs = childTool.io.input.arguments ?? childTool.io.input;
+                  }
+                }
+                const args =
+                  rawArgs === undefined || rawArgs === null
+                    ? ""
+                    : typeof rawArgs === "string"
+                      ? rawArgs
+                      : JSON.stringify(rawArgs, null, 2);
                 return `
                 <div class="tool-call-card">
                   <div class="tool-call-title">
                     <i data-lucide="terminal"></i>
-                    <span>Gọi công cụ: <b>${escapeHtml(fn.name || tc.name || "function")}</b></span>
+                    <span>Gọi công cụ: <b>${escapeHtml(toolName)}</b></span>
                   </div>
-                  <div class="tool-call-args">${escapeHtml(args)}</div>
+                  ${args ? `<div class="tool-call-args">${escapeHtml(args)}</div>` : ""}
                 </div>
               `;
               })
@@ -1271,7 +1307,7 @@ function escapeHtml(str) {
     .replace(/'/g, "&#039;");
 }
 
-// --- Hallucinations Review Queue ---
+// --- Hàng đợi rà soát ảo giác ---
 let _halFilter = "all";
 
 async function loadHal() {
@@ -1320,7 +1356,7 @@ async function loadHal() {
               return `
               <tr>
                 <td>
-                  <a href="#" class="mono font-semibold" style="color:var(--primary);" data-open-trace="${s.trace_id}">${s._id}</a>
+                  <a href="#" class="mono font-semibold" style="color:var(--primary);" data-open-trace="${s.trace_id}" data-open-span="${s._id}">${s._id}</a>
                   <div style="font-size:12px; color:var(--muted); margin-top:4px; max-width:320px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap;">
                     ${escapeHtml(snippet.slice(0, 80))}…
                   </div>
@@ -1343,7 +1379,7 @@ async function loadHal() {
     document.querySelectorAll("#halBox [data-open-trace]").forEach((a) =>
       a.addEventListener("click", (e) => {
         e.preventDefault();
-        openTrace(a.dataset.openTrace);
+        openTrace(a.dataset.openTrace, a.dataset.openSpan || null, "quality");
       })
     );
 
@@ -1360,7 +1396,7 @@ async function loadHal() {
   }
 }
 
-// Hallucination Segmented Filter Tabs
+// Các tab lọc ảo giác theo phân đoạn
 $("halFilterTabs").addEventListener("click", (e) => {
   const b = e.target.closest("button");
   if (!b || !b.dataset.filter) return;
@@ -1379,7 +1415,10 @@ async function reviewSpan(spanId, verdict) {
       try {
         const r = await fetch("/api/review", {
           method: "POST",
-          headers: { "Content-Type": "application/json" },
+          headers: {
+            "Content-Type": "application/json",
+            "X-TraceLeaf-Request": "1",
+          },
           body: JSON.stringify({ span_id: spanId, verdict: verdict, note: "Thao tác từ Dashboard UI" }),
         });
         const res = await r.json();
@@ -1401,7 +1440,7 @@ async function reviewSpan(spanId, verdict) {
   );
 }
 
-// --- Budget & Circuit Breaker Guardrails ---
+// --- Giới hạn ngân sách và circuit breaker ---
 async function loadBudget() {
   $("budgetPage").innerHTML = `<div class="loading-state">Đang tải trạng thái ngân sách…</div>`;
   $("alertsPage").innerHTML = `<div class="loading-state">Đang tải nhật ký cảnh báo…</div>`;
@@ -1495,7 +1534,10 @@ function resetBreaker(workspace) {
       try {
         const r = await fetch("/api/breaker/reset", {
           method: "POST",
-          headers: { "Content-Type": "application/json" },
+          headers: {
+            "Content-Type": "application/json",
+            "X-TraceLeaf-Request": "1",
+          },
           body: JSON.stringify({ workspace: workspace }),
         });
         const res = await r.json();
@@ -1512,7 +1554,7 @@ function resetBreaker(workspace) {
   );
 }
 
-// --- Pricing & Interactive Cost Simulator ---
+// --- Bảng giá và mô phỏng chi phí tương tác ---
 let _pricingRows = [];
 
 function spanCostFormula(u, r) {
@@ -1564,7 +1606,7 @@ async function loadPricing() {
         </tbody>
       </table>`;
 
-    // Populate model select in calculator
+    // Điền danh sách model trong máy tính
     const select = $("calcModelSelect");
     if (select) {
       select.innerHTML = rows
@@ -1676,7 +1718,7 @@ $("btnPresetC1").addEventListener("click", () => {
   showToast("Đã nạp bộ tham số Case C1", "info");
 });
 
-// --- Live Telemetry (OpenCode Server Integration) ---
+// --- Telemetry trực tiếp (tích hợp máy chủ OpenCode) ---
 async function loadLive() {
   let st;
   try {
@@ -1704,14 +1746,37 @@ async function loadLive() {
       </div>`;
 
   if (!st.reachable) {
-    $("ocSessions").innerHTML = "";
+    clearOcSessions();
     return;
   }
 
-  renderOcSessions(await (await fetch("/api/oc/sessions")).json());
+  try {
+    await loadOcSessions();
+  } catch (err) {
+    showOcSessionsError(err);
+  }
 }
 
 let _ocSig = "";
+function clearOcSessions() {
+  $("ocSessions").innerHTML = "";
+  delete $("ocSessions").dataset.rendered;
+  window._ocRows = [];
+}
+
+function showOcSessionsError(err) {
+  clearOcSessions();
+  $("ocSessions").textContent = "Không tải được danh sách phiên: " + err.message;
+}
+
+async function loadOcSessions() {
+  const response = await fetch("/api/oc/sessions");
+  const data = await response.json();
+  if (!response.ok) throw new Error(data.error || `HTTP ${response.status}`);
+  if (!Array.isArray(data)) throw new Error("Phản hồi danh sách phiên không hợp lệ");
+  renderOcSessions(data);
+}
+
 function renderOcSessions(rows) {
   window._ocRows = rows;
   const sig = rows.map((s) => s.id + ":" + s.updated + ":" + s.tracked).join("|");
@@ -1770,7 +1835,10 @@ async function trackSession(id) {
   try {
     const r = await fetch("/api/oc/ingest", {
       method: "POST",
-      headers: { "Content-Type": "application/json" },
+      headers: {
+        "Content-Type": "application/json",
+        "X-TraceLeaf-Request": "1",
+      },
       body: JSON.stringify({ session_id: id }),
     });
     const d = await r.json();
@@ -1838,7 +1906,7 @@ if ($("btnRefreshLive")) {
   });
 }
 
-// --- NoSQL & MongoDB Optimization Page ---
+// --- Trang tối ưu NoSQL và MongoDB ---
 const SCHEMA_PRESETS = {
   valid: {
     trace_id: "tr_manual_test_01",
@@ -1984,7 +2052,10 @@ async function runExplainPlan() {
   try {
     const res = await (await fetch("/api/db/explain", {
       method: "POST",
-      headers: { "Content-Type": "application/json" },
+      headers: {
+        "Content-Type": "application/json",
+        "X-TraceLeaf-Request": "1",
+      },
       body: JSON.stringify({ query_type: queryType }),
     })).json();
 
@@ -2106,7 +2177,10 @@ async function testSchemaValidation() {
   try {
     const res = await fetch("/api/db/validate-test", {
       method: "POST",
-      headers: { "Content-Type": "application/json" },
+      headers: {
+        "Content-Type": "application/json",
+        "X-TraceLeaf-Request": "1",
+      },
       body: JSON.stringify({ document: doc }),
     });
 
@@ -2183,15 +2257,343 @@ if ($("btnTestValidation")) {
   $("btnTestValidation").addEventListener("click", testSchemaValidation);
 }
 
-// --- Page Loader Dispatcher ---
+// --- Lịch sử: báo cáo vật hóa được làm mới thủ công ---
+let _historyFilters = {};
+let _historyData = null;
+let _historyRequest = 0;
+let _historyCostChart = null;
+let _historyCacheChart = null;
+
+const historyPercent = (value) => value == null ? "—" : `${(Number(value) * 100).toFixed(1)}%`;
+const historyNumber = (value) => Number(value || 0).toLocaleString("vi-VN");
+const historyDimension = (value) => escapeHtml(value == null || value === "" ? "Chưa xác định" : String(value));
+
+function historyError(message) {
+  $("historyError").textContent = message;
+  $("historyError").hidden = !message;
+}
+
+async function loadHistory() {
+  const request = ++_historyRequest;
+  const params = new URLSearchParams();
+  Object.entries(_historyFilters).forEach(([key, value]) => {
+    if (value) params.set(key, value);
+  });
+  if (!_historyData) {
+    $("historyEmpty").textContent = "Đang tải báo cáo…";
+    $("historyEmpty").hidden = false;
+  }
+  try {
+    const response = await fetch(`/api/history${params.size ? "?" + params.toString() : ""}`);
+    if (!response.ok) throw new Error("read_failed");
+    const data = await response.json();
+    if (request !== _historyRequest) return;
+    _historyData = data;
+    historyError("");
+    renderHistory(data);
+  } catch (_) {
+    if (request !== _historyRequest) return;
+    if (!_historyData) $("historyEmpty").hidden = true;
+    historyError("Không thể đọc báo cáo.");
+  }
+}
+
+function historySelect(id, options, selected) {
+  const select = $(id);
+  select.replaceChildren(new Option("Tất cả", ""));
+  (options || []).forEach((value) => select.add(new Option(value, value)));
+  if (selected && !(options || []).includes(selected)) {
+    select.add(new Option(`${selected} (không còn dữ liệu)`, selected));
+  }
+  select.value = selected || "";
+}
+
+function renderHistory(data) {
+  const range = data.available_range || {};
+  $("historyFrom").value = _historyFilters.from || range.from || "";
+  $("historyTo").value = _historyFilters.to || range.to || "";
+  const options = data.options || {};
+  historySelect("historyWorkspace", options.workspaces, _historyFilters.workspace);
+  historySelect("historyKind", options.kinds, _historyFilters.kind);
+  historySelect("historyProvider", options.providers, _historyFilters.provider);
+  historySelect("historyModel", options.models, _historyFilters.model);
+  $("historyNote").textContent = data.refreshed_at ? `Lần tổng hợp bắt đầu: ${fmtT(data.refreshed_at)}` : "";
+  const never = data.status === "never_refreshed";
+  const empty = !never && !(data.summary && data.summary.span_count);
+  $("historyEmpty").className = "empty-state";
+  $("historyEmpty").textContent = never ? "Chưa tạo báo cáo. Chọn Làm mới báo cáo." : "Không có dữ liệu phù hợp.";
+  $("historyEmpty").hidden = !(never || empty);
+  $("historyContent").hidden = never;
+  const summary = data.summary || {};
+  $("historyKpis").innerHTML = [
+    ["Chi phí đã tính (USD)", "$" + fmt$(summary.cost_usd || 0), ""],
+    ["Tổng span", historyNumber(summary.span_count), `${historyNumber(summary.llm_calls)} lượt LLM`],
+    ["Cache hit", historyPercent(summary.cache_hit_ratio), ""],
+    ["Chưa tính phí", historyNumber(summary.unpriced_span_count), "span"],
+  ].map(([title, value, sub]) => `<div class="kpi-card"><div class="kpi-title">${escapeHtml(title)}</div><div class="kpi-value">${escapeHtml(value)}</div><div class="kpi-sub">${escapeHtml(sub)}</div></div>`).join("");
+  const breakdown = data.breakdown || [];
+  $("historyBreakdown").innerHTML = `<table><thead><tr><th>Workspace</th><th>Loại span</th><th>Provider</th><th>Model</th><th>Số span</th><th>Chi phí (USD)</th><th>Chưa tính phí</th><th>Input</th><th>Output</th><th>Cache read</th><th>Cache write</th><th>Reasoning</th></tr></thead><tbody>${breakdown.map((row) => `<tr><td>${historyDimension(row.workspace_id)}</td><td>${historyDimension(row.span_kind)}</td><td>${historyDimension(row.provider)}</td><td>${historyDimension(row.model)}</td><td>${historyNumber(row.span_count)}</td><td>$${fmt$(row.cost_usd)}</td><td>${historyNumber(row.unpriced_span_count)}</td><td>${historyNumber(row.input_tokens)}</td><td>${historyNumber(row.output_tokens)}</td><td>${historyNumber(row.cache_read_tokens)}</td><td>${historyNumber(row.cache_write_tokens)}</td><td>${historyNumber(row.reasoning_tokens)}</td></tr>`).join("")}</tbody></table>`;
+  $("historyQuality").innerHTML = `<table><thead><tr><th>Evaluator</th><th>Model đánh giá</th><th>Span đã đánh giá</th><th>Span gắn cờ</th><th>Tỷ lệ gắn cờ</th></tr></thead><tbody>${(data.quality || []).map((row) => `<tr><td>${historyDimension(row.evaluator_type)}</td><td>${historyDimension(row.evaluator_model)}</td><td>${historyNumber(row.evaluated_span_count)}</td><td>${historyNumber(row.flagged_span_count)}</td><td>${historyPercent(row.flagged_ratio)}</td></tr>`).join("")}</tbody></table>`;
+  renderHistoryCharts(data);
+}
+
+function renderHistoryCharts(data) {
+  if (_historyCostChart) _historyCostChart.destroy();
+  if (_historyCacheChart) _historyCacheChart.destroy();
+  _historyCostChart = _historyCacheChart = null;
+  const daily = data.daily || [];
+  const hasChart = typeof Chart !== "undefined";
+  $("historyCharts").hidden = !hasChart || !daily.length;
+  $("historyDailyFallback").hidden = hasChart || !daily.length;
+  if (!hasChart) {
+    $("historyDailyFallback").innerHTML = `<table><thead><tr><th>Ngày (UTC)</th><th>Chi phí (USD)</th><th>Cache hit</th></tr></thead><tbody>${daily.map((row) => `<tr><td>${escapeHtml(String(row.day))}</td><td>$${fmt$(row.cost_usd)}</td><td>${historyPercent(row.cache_hit_ratio)}</td></tr>`).join("")}</tbody></table>`;
+    return;
+  }
+  if (!daily.length || data.status === "never_refreshed") return;
+  const dark = document.documentElement.dataset.theme === "dark";
+  const ink = dark ? "#cbd5e1" : "#475569";
+  const grid = dark ? "#334155" : "#e2e8f0";
+  const labels = daily.map((row) => row.day);
+  // Các ngày rời rạc cần cột riêng thay vì những điểm sát mép không có đường nối.
+  const sparse = daily.length <= 4;
+  const valueLabels = {
+    id: "historyValueLabels",
+    afterDatasetsDraw(chart) {
+      const { ctx, chartArea } = chart;
+      const dataset = chart.data.datasets[0];
+      ctx.save();
+      ctx.fillStyle = ink;
+      ctx.font = "600 11px " + Chart.defaults.font.family;
+      ctx.textAlign = "center";
+      ctx.textBaseline = "bottom";
+      chart.getDatasetMeta(0).data.forEach((element, index) => {
+        const value = dataset.data[index];
+        if (value == null) return;
+        const text = dataset.label === "USD" ? "$" + fmt$(value) : `${Number(value).toFixed(1)}%`;
+        const halfWidth = ctx.measureText(text).width / 2;
+        const x = Math.max(chartArea.left + halfWidth, Math.min(element.x, chartArea.right - halfWidth));
+        ctx.fillText(text, x, Math.max(chartArea.top - 4, element.y - 6));
+      });
+      ctx.restore();
+    },
+  };
+  const chart = (id, label, values, color) => new Chart($(id), {
+    type: sparse ? "bar" : "line",
+    data: { labels, datasets: [{
+      label, data: values, borderColor: color, backgroundColor: color,
+      maxBarThickness: 56, borderRadius: 4, spanGaps: false,
+      segment: sparse ? undefined : { borderColor: (ctx) => Date.parse(labels[ctx.p1DataIndex]) - Date.parse(labels[ctx.p0DataIndex]) > 86400000 ? "transparent" : color },
+    }] },
+    plugins: sparse ? [valueLabels] : [],
+    options: { responsive: true, maintainAspectRatio: false, animation: sparse ? false : undefined, layout: { padding: { top: sparse ? 20 : 0 } }, scales: {
+      x: { ticks: { color: ink }, grid: { color: grid } },
+      y: { beginAtZero: true, suggestedMax: label === "Cache hit (%)" ? 100 : undefined, ticks: { color: ink }, grid: { color: grid } },
+    }, plugins: { legend: { display: !sparse, labels: { color: ink } } } },
+  });
+  _historyCostChart = chart("historyCostChart", "USD", daily.map((row) => row.cost_usd), "#10b981");
+  _historyCacheChart = chart("historyCacheChart", "Cache hit (%)", daily.map((row) => row.cache_hit_ratio == null ? null : row.cache_hit_ratio * 100), "#3b82f6");
+}
+
+async function refreshHistory() {
+  const button = $("historyRefresh");
+  button.disabled = true;
+  try {
+    const response = await fetch("/api/history/refresh", {
+      method: "POST",
+      headers: { "Content-Type": "application/json", "X-TraceLeaf-Request": "1" },
+      body: JSON.stringify({}),
+    });
+    if (!response.ok) {
+      historyError(response.status === 409 ? "Không thể làm mới: báo cáo đang được làm mới hoặc collection không khớp định dạng." : "Không thể hoàn tất làm mới báo cáo.");
+      return;
+    }
+    await loadHistory();
+  } catch (_) {
+    historyError("Không thể hoàn tất làm mới báo cáo.");
+  } finally {
+    button.disabled = false;
+  }
+}
+
+$("historyFilterForm").addEventListener("submit", (event) => {
+  event.preventDefault();
+  _historyFilters = {
+    from: $("historyFrom").value, to: $("historyTo").value,
+    workspace: $("historyWorkspace").value, kind: $("historyKind").value,
+    provider: $("historyProvider").value, model: $("historyModel").value,
+  };
+  loadHistory();
+});
+$("historyReset").addEventListener("click", () => {
+  _historyFilters = {};
+  loadHistory();
+});
+$("historyRefresh").addEventListener("click", () => {
+  showConfirm("Làm mới báo cáo", "Tổng hợp lại toàn bộ dữ liệu nguồn còn lưu; bộ lọc hiện tại không giới hạn lần làm mới.", refreshHistory);
+});
+
+// --- Kiểm tra snapshot chỉ khi người dùng yêu cầu ---
+let _integrityResult = null;
+let _integrityBusy = false;
+let _integrityRequest = 0;
+
+const INTEGRITY_STATUSES = {
+  MATCH: ["Khớp", "success"],
+  REFRESH_REQUIRED: ["Cần làm mới", "warning"],
+  MISMATCH: ["Chênh lệch cần kiểm tra", "danger"],
+  INSUFFICIENT_EVIDENCE: ["Chưa đủ dữ liệu kết luận", "neutral"],
+};
+const INTEGRITY_NAMES = {
+  trace_costs: "Chi phí trace và span còn lưu",
+  orphan_spans: "Span thiếu trace cha",
+  history_consistency: "Đối soát lịch sử",
+  processing_completeness: "Mức độ hoàn tất xử lý",
+  budget_reconciliation: "Đối chiếu ngân sách",
+};
+const INTEGRITY_REASONS = {
+  invalid_cost_data: "Dữ liệu chi phí không hữu hạn hoặc không hợp lệ",
+  unpriced_spans: "Có span chưa được tính phí",
+  no_spans_for_total: "Không còn span để đối chiếu tổng",
+  retention_possible: "Có dấu vết staging; chưa đủ bằng chứng về dữ liệu còn lưu",
+  trace_cost_delta: "Tổng trace lệch chi phí span còn lưu",
+  missing_parent_trace: "Không tìm thấy trace cha",
+  orphan_workspace_unknown: "Không xác định được workspace của span thiếu trace cha; hãy kiểm tra tất cả",
+  no_spans: "Không có span để kiểm tra",
+  no_traces: "Không có trace để kiểm tra",
+  history_not_built: "Báo cáo lịch sử chưa được tạo",
+  history_schema_incompatible: "Cấu trúc hoặc tài liệu lịch sử không tương thích",
+  history_bucket_added: "Có nhóm dữ liệu nguồn chưa có trong lịch sử",
+  history_bucket_removed: "Có nhóm lịch sử không còn trong nguồn",
+  history_counters_changed: "Các chỉ số lịch sử khác dữ liệu nguồn",
+  unpriced_span: "Span chưa có chi phí hữu hạn",
+  evaluation_pending: "Đánh giá đang chờ hoặc đang xử lý",
+  evaluation_unavailable: "Chưa có kết quả đánh giá đầy đủ",
+  charge_ledger_missing: "Không có sổ charge để xác nhận lịch sử ngân sách",
+  budget_missing: "Không có ngân sách cho workspace",
+  budget_ambiguous: "Có nhiều ngân sách cho workspace",
+  budget_cycle_unverifiable: "Không thể xác minh chi tiêu theo chu kỳ",
+  source_cost_incomplete: "Chi phí nguồn chưa đầy đủ",
+  no_workspaces: "Không có workspace để đối chiếu",
+};
+const integrityText = (value) => escapeHtml(value == null ? "—" : String(value));
+const integrityReasons = (codes) => (codes || []).map((code) => integrityText(INTEGRITY_REASONS[code] || code)).join("; ") || "—";
+const integrityStatus = (status) => {
+  const [label, kind] = INTEGRITY_STATUSES[status] || [String(status || "—"), "neutral"];
+  return pill(integrityText(label), kind);
+};
+const integrityAmount = (value) => value == null || !Number.isFinite(Number(value))
+  ? "—" : Number(value).toLocaleString("en-US", { minimumFractionDigits: 5, maximumFractionDigits: 8, useGrouping: false });
+
+// Chỉ hiển thị các trường thuộc hợp đồng báo cáo, không hiển thị dữ liệu tùy ý.
+function integrityObserved(detail) {
+  const fields = {
+    trace: ["stored_total_usd", "retained_cost_usd", "span_count", "unpriced_span_count", "staging_span_count"],
+    span: ["trace_id", "start_time", "cost_state", "evaluation_status", "has_boolean_flag"],
+    history_bucket: ["key", "source", "stored", "changed_fields"],
+    workspace: ["budgets", "retained_cost_usd", "unpriced_span_count"],
+  };
+  const nested = new Set(["day", "workspace_id", "span_kind", "provider", "model", "evaluator_type", "evaluator_model",
+    "span_count", "llm_calls", "priced_span_count", "cost_usd", "unpriced_span_count", "input_tokens", "output_tokens",
+    "cache_read_tokens", "cache_write_tokens", "reasoning_tokens", "evaluated_span_count", "flagged_span_count",
+    "budget_id", "current_spend_usd", "cycle_start", "cycle_end"]);
+  const cleanNested = (value) => {
+    if (Array.isArray(value)) return value.map(cleanNested);
+    if (value && typeof value === "object") return Object.fromEntries(Object.entries(value)
+      .filter(([key]) => nested.has(key)).map(([key, item]) => [key, cleanNested(item)]));
+    return value;
+  };
+  const observed = detail.observed || {};
+  return Object.fromEntries((fields[detail.entity_type] || []).filter((key) => Object.hasOwn(observed, key))
+    .map((key) => [key, cleanNested(observed[key])]));
+}
+
+function loadIntegrity() {
+  $("integrityEmpty").hidden = Boolean(_integrityResult);
+  $("integrityContent").hidden = !_integrityResult;
+  $("integrityLoading").hidden = !_integrityBusy;
+  $("integrityRun").disabled = _integrityBusy;
+  $("integrityExport").disabled = _integrityBusy || !_integrityResult;
+  if (_integrityResult) renderIntegrity(_integrityResult);
+}
+
+async function runIntegrity() {
+  if (_integrityBusy) return;
+  const request = ++_integrityRequest;
+  const workspace = $("integrityWorkspace").value.trim();
+  _integrityBusy = true;
+  $("integrityError").hidden = true;
+  loadIntegrity();
+  try {
+    const response = await fetch("/api/integrity/check", {
+      method: "POST",
+      headers: { "Content-Type": "application/json", "X-TraceLeaf-Request": "1" },
+      body: JSON.stringify(workspace ? { workspace } : {}),
+    });
+    if (!response.ok) throw new Error("check_failed");
+    const report = await response.json();
+    if (request !== _integrityRequest) return;
+    _integrityResult = report;
+    renderIntegrity(report);
+  } catch (_) {
+    if (request !== _integrityRequest) return;
+    $("integrityError").textContent = "Không thể hoàn tất kiểm tra nhất quán. Vui lòng thử lại.";
+    $("integrityError").hidden = false;
+  } finally {
+    if (request === _integrityRequest) {
+      _integrityBusy = false;
+      loadIntegrity();
+    }
+  }
+}
+
+function renderIntegrity(report) {
+  const counts = report.counts || {};
+  const scope = report.scope || {};
+  $("integrityMeta").innerHTML = `<b>Phạm vi kết quả:</b> ${integrityText(scope.workspace == null ? "Tất cả workspace" : scope.workspace)} · Dữ liệu còn lưu<br>
+    <b>Bắt đầu:</b> ${integrityText(fmtT(report.started_at))} · <b>Kết thúc:</b> ${integrityText(fmtT(report.finished_at))} · <b>Nhất quán:</b> ${integrityText(report.consistency)}<br>
+    Trace: ${integrityText(counts.traces)} · Span: ${integrityText(counts.spans)} · Ngân sách: ${integrityText(counts.budgets)} · Nhóm lịch sử: ${integrityText(counts.history_buckets)}`;
+  $("integrityKpis").innerHTML = Object.entries(INTEGRITY_STATUSES).map(([status, [label]]) =>
+    `<div class="kpi-card"><div class="kpi-title">${integrityText(label)}</div><div class="kpi-value">${integrityText((report.summary || {})[status])}</div><div class="kpi-sub">nhóm kiểm tra</div></div>`).join("");
+  const checks = report.checks || [];
+  $("integrityChecks").innerHTML = `<table><thead><tr><th>Tên nhóm</th><th>Trạng thái</th><th>Đã kiểm tra</th><th>Khớp</th><th>Lý do</th></tr></thead><tbody>${checks.map((check) =>
+    `<tr><td>${integrityText(INTEGRITY_NAMES[check.id] || check.id)}</td><td>${integrityStatus(check.status)}</td><td>${integrityText(check.checked_count == null ? "Không xác định" : check.checked_count)}</td><td>${integrityText(check.matched_count)}</td><td>${integrityReasons(check.reason_codes)}${check.id === "history_consistency" && check.status === "REFRESH_REQUIRED" ? ' · <a href="#history">Mở Lịch sử để làm mới</a>' : ""}</td></tr>`).join("")}</tbody></table>`;
+  $("integrityDetails").innerHTML = checks.filter((check) => (check.details || []).length).map((check) =>
+    `<details class="card"><summary>${integrityText(INTEGRITY_NAMES[check.id] || check.id)} (${check.details.length})</summary><div class="table-responsive"><table><thead><tr><th>Đối tượng</th><th>ID</th><th>Workspace</th><th>Trạng thái</th><th>Delta (USD)</th><th>Lý do và quan sát</th></tr></thead><tbody>${check.details.map((detail) =>
+      `<tr><td>${integrityText(detail.entity_type)}</td><td>${integrityText(typeof detail.entity_id === "object" && detail.entity_id !== null ? JSON.stringify(detail.entity_id) : detail.entity_id)}</td><td>${integrityText(detail.workspace_id)}</td><td>${integrityStatus(detail.status)}</td><td>${integrityText(integrityAmount(detail.delta_usd))}</td><td>${integrityReasons(detail.reason_codes)}<pre>${integrityText(JSON.stringify(integrityObserved(detail), null, 2))}</pre></td></tr>`).join("")}</tbody></table></div></details>`).join("");
+  $("integrityEmpty").hidden = true;
+  $("integrityContent").hidden = false;
+}
+
+function exportIntegrity() {
+  if (!_integrityResult || _integrityBusy) return;
+  const url = URL.createObjectURL(new Blob([JSON.stringify(_integrityResult, null, 2)], { type: "application/json;charset=utf-8" }));
+  const link = document.createElement("a");
+  link.href = url;
+  link.download = "traceleaf-integrity.json";
+  document.body.appendChild(link);
+  link.click();
+  link.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 0);
+}
+
+$("integrityForm").addEventListener("submit", (event) => {
+  event.preventDefault();
+  runIntegrity();
+});
+$("integrityExport").addEventListener("click", exportIntegrity);
+
+
+// --- Điều phối tải trang ---
 function loadPage(p) {
   const loaders = {
     overview: loadOverview,
+    history: loadHistory,
     traces: loadTraces,
     hal: loadHal,
     budget: loadBudget,
     pricing: loadPricing,
     nosql: loadNoSql,
+    integrity: loadIntegrity,
     live: loadLive,
   };
   if (loaders[p]) loaders[p]();
@@ -2207,7 +2609,7 @@ function refreshActive() {
   loadPage(activePage());
 }
 
-// --- Realtime SSE Connection ---
+// --- Kết nối SSE thời gian thực ---
 let _rtTimer = null;
 function connectSSE() {
   const es = new EventSource("/api/events");
@@ -2221,10 +2623,10 @@ function connectSSE() {
   };
 
   const kick = () => {
-    if (_rtTimer) return;
+    if (["history", "integrity"].includes(activePage()) || _rtTimer) return;
     _rtTimer = setTimeout(() => {
       _rtTimer = null;
-      refreshActive();
+      if (!["history", "integrity"].includes(activePage())) refreshActive();
     }, 2000);
   };
 
@@ -2232,7 +2634,7 @@ function connectSSE() {
   es.addEventListener("tick", kick);
 }
 
-// Global Keyboard shortcuts (Escape closes modals)
+// Phím tắt toàn cục (Escape đóng hộp thoại)
 window.addEventListener("keydown", (e) => {
   if (e.key === "Escape") {
     if ($("confirmModal").style.display === "flex") {
@@ -2245,7 +2647,7 @@ window.addEventListener("keydown", (e) => {
   }
 });
 
-// Initialization
+// Khởi tạo
 fetch("/api/pricing")
   .then((r) => r.json())
   .then((rows) => {
@@ -2257,7 +2659,7 @@ handleHashChange();
 connectSSE();
 refreshIcons();
 
-// Background Polling
+// Thăm dò nền
 setInterval(() => {
   if (activePage() === "overview") loadOverview();
 }, 10000);
@@ -2269,8 +2671,7 @@ setInterval(async () => {
     return;
   }
   try {
-    const rows = await (await fetch("/api/oc/sessions")).json();
-    if (!rows.error) renderOcSessions(rows);
+    await loadOcSessions();
     const w = await (await fetch("/api/oc/watched")).json();
     const n = (w.tracked || []).length;
     syncNote(
@@ -2278,7 +2679,8 @@ setInterval(async () => {
         ? `Server đang theo dõi ${n} phiên · Quét cuối: ${w.last_sweep ? new Date(w.last_sweep).toLocaleTimeString("vi-VN") : "—"}`
         : "Chưa theo dõi phiên nào — nhấn Theo dõi trên danh sách"
     );
-  } catch {
+  } catch (err) {
+    showOcSessionsError(err);
     syncNote("Lỗi kết nối backend — hãy kiểm tra server");
   }
 }, 10000);

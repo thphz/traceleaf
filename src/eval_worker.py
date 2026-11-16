@@ -22,10 +22,13 @@ import hashlib
 import json
 import os
 import random
+import threading
 import time
 from typing import Any
 import urllib.request
 import urllib.error
+import re
+import uuid
 
 import pymongo
 from pymongo import MongoClient, ReturnDocument
@@ -34,7 +37,7 @@ import pymongo.errors
 
 from src import config
 
-# Module-level singleton MongoClient & Database theo AGENTS §10.2
+# MongoClient và Database dùng chung ở cấp module theo AGENTS §10.2
 CLIENT: MongoClient = MongoClient(config.MONGO_URI)
 DB: pymongo.database.Database = CLIENT[config.DB_NAME]
 
@@ -53,7 +56,7 @@ def _is_expected_hallucination(span: dict[str, Any]) -> bool:
     if isinstance(eval_meta, dict) and "expected_hallucination" in eval_meta:
         return bool(eval_meta["expected_hallucination"])
 
-    # Fallback cho scenario hallucination neu metadata bi thieu
+    # Dự phòng cho scenario hallucination nếu metadata bị thiếu
     if "hallucination" in span.get("tags", []) and span.get("span_kind") == "LLM":
         return True
 
@@ -70,6 +73,39 @@ def _simulate_latency(span: dict[str, Any], *, seed: int = config.RANDOM_SEED) -
     return delay_s
 
 
+class SlidingWindowRateLimiter:
+    """Rate limiter thread-safe dung sliding window (mac dinh 3 calls / 60s / process)."""
+
+    def __init__(self, max_calls: int = 3, window_seconds: float = 60.0):
+        self.max_calls = max_calls
+        self.window_seconds = window_seconds
+        self._timestamps: list[float] = []
+        self._lock = threading.Lock()
+
+    def acquire(self) -> bool:
+        with self._lock:
+            now = time.monotonic()
+            cutoff = now - self.window_seconds
+            self._timestamps = [t for t in self._timestamps if t > cutoff]
+            if len(self._timestamps) >= self.max_calls:
+                return False
+            self._timestamps.append(now)
+            return True
+
+    def reset(self) -> None:
+        with self._lock:
+            self._timestamps.clear()
+
+
+RATE_LIMITER = SlidingWindowRateLimiter(
+    max_calls=getattr(config, "EXTERNAL_EVAL_MAX_CALLS", 3),
+    window_seconds=getattr(config, "EXTERNAL_EVAL_WINDOW_S", 60.0),
+)
+_last_rl_log: float = 0.0
+_last_err_log: float = 0.0
+_log_lock = threading.Lock()
+
+
 def evaluate_with_jev(span: dict[str, Any]) -> dict[str, Any] | None:
     """Đánh giá hallucination thực tế bằng TypeSafe Jev-1.14 qua OpenRouter API.
 
@@ -77,22 +113,74 @@ def evaluate_with_jev(span: dict[str, Any]) -> dict[str, Any] | None:
     của kết quả so với input context. Khi không có API key hoặc kết nối lỗi,
     trả về None để tự động fallback về nli_score tất định.
     """
-    api_key = os.getenv("OPENROUTER_API_KEY")
-    if not api_key:
+    global _last_rl_log, _last_err_log
+    # 1. Kiểm tra opt-in từ config (mặc định: False)
+    if not getattr(config, "ENABLE_EXTERNAL_EVAL", False):
         return None
 
+    # 2. Bỏ qua span simulated/test để đảm bảo tất định
+    if (
+        _is_expected_hallucination(span)
+        or "simulated" in span.get("tags", [])
+        or "test" in span.get("tags", [])
+        or str(span.get("trace_id", "")).startswith("tr_sim_")
+        or str(span.get("trace_id", "")).startswith("tr_test_")
+    ):
+        return None
+
+    if span.get("span_kind") not in (None, "LLM"):
+        return None
+    api_key = config.OPENROUTER_API_KEY
+    if not api_key:
+        return None
     io_data = span.get("io") or {}
     inp = io_data.get("input")
     out = io_data.get("output")
     if not inp or not out:
         return None
+    if isinstance(inp, dict) and "messages" in inp and not inp.get("messages"):
+        return None
+    if isinstance(out, dict) and "content" in out and not str(out.get("content") or "").strip():
+        return None
 
-    inp_str = json.dumps(inp, ensure_ascii=False) if isinstance(inp, (dict, list)) else str(inp)
-    out_str = json.dumps(out, ensure_ascii=False) if isinstance(out, (dict, list)) else str(out)
+    # 3. Rate limiter cửa sổ trượt an toàn luồng (tối đa 3 lần gọi / 60s / process)
+    if not RATE_LIMITER.acquire():
+        now = time.monotonic()
+        with _log_lock:
+            if now - _last_rl_log >= 10.0:
+                _last_rl_log = now
+                print(
+                    f"[eval_worker] External evaluation rate limit active "
+                    f"({RATE_LIMITER.max_calls}/{int(RATE_LIMITER.window_seconds)}s). Fallback to mock."
+                )
+        return None
+
+    if isinstance(inp, dict) and isinstance(inp.get("messages"), list):
+        user_parts = [str(m.get("content", "")) for m in inp["messages"] if m.get("role") != "tool"]
+        tool_parts = [str(m.get("content", "")) for m in inp["messages"] if m.get("role") == "tool"]
+        inp_str = "\n".join(user_parts)
+        tools_line = f"Executed Tools in Turn: {'; '.join(tool_parts)}\n" if tool_parts else ""
+    else:
+        inp_str = json.dumps(inp, ensure_ascii=False) if isinstance(inp, (dict, list)) else str(inp)
+        tools_line = ""
+    out_str = (
+        str(out.get("content", ""))
+        if isinstance(out, dict) and "content" in out
+        else (json.dumps(out, ensure_ascii=False) if isinstance(out, (dict, list)) else str(out))
+    )
+    meta = io_data.get("metadata") if isinstance(io_data.get("metadata"), dict) else {}
+    project_id = meta.get("project_id") or ""
+    is_opencode = "opencode" in (span.get("tags") or []) or str(span.get("_id", "")).startswith("oc_")
+    env_prefix = (
+        f"Agent Environment: OpenCode coding agent in workspace repository ({project_id}).\n{tools_line}\n"
+        if is_opencode
+        else tools_line
+    )
 
     state_text = (
-        f"Context / User Input:\n{inp_str[:2500]}\n\n"
-        f"Model Response:\n{out_str[:2500]}"
+        f"{env_prefix}"
+        f"User Input:\n{inp_str[:2500]}\n\n"
+        f"Assistant Response:\n{out_str[:2500]}"
     )
 
     req_body = {
@@ -101,11 +189,14 @@ def evaluate_with_jev(span: dict[str, Any]) -> dict[str, Any] | None:
         "questions": {
             "is_hallucination": {
                 "type": "noul",
-                "instructions": "Determine if the response contradicts or invents facts not supported by the context.",
+                "instructions": (
+                    "Rate the probability that the Model Response is a hallucination that contradicts "
+                    "the Context / User Input or fabricates false technical facts. Acknowledge that the "
+                    "assistant operates inside the user's repository and has system/skill context."
+                ),
             }
         },
     }
-
     req = urllib.request.Request(
         "https://openrouter.ai/api/alpha/decisions",
         data=json.dumps(req_body).encode("utf-8"),
@@ -130,7 +221,12 @@ def evaluate_with_jev(span: dict[str, Any]) -> dict[str, Any] | None:
                 "evaluator_type": "typesafe_system_one",
                 "evaluated_at": datetime.now(timezone.utc),
             }
-    except Exception:
+    except Exception as exc:
+        now = time.monotonic()
+        with _log_lock:
+            if now - _last_err_log >= 10.0:
+                _last_err_log = now
+                print(f"[eval_worker] External evaluation API unavailable ({type(exc).__name__}). Fallback to mock.")
         return None
 
 
@@ -204,9 +300,11 @@ def process_span(span: dict[str, Any], *, seed: int = config.RANDOM_SEED) -> dic
     if jev_result is not None:
         eval_result = jev_result
         flag = eval_result["flag"]
-        rationale = "Evaluated via TypeSafe Jev-1.14 (System One calibrated decision)"
+        verdict_str = "Hallucination / contradiction detected" if flag else "Faithful to context & workspace"
+        rationale = f"TypeSafe Jev-1.14 (System One): score={eval_result['score']:.2f} — {verdict_str}."
     else:
-        _simulate_latency(span, seed=seed)
+        if is_sim_or_test:
+            _simulate_latency(span, seed=seed)
         score = nli_score(span, seed=seed)
         flag = score >= 0.5
         rationale = judge(span, seed=seed) if should_sample(span, seed=seed) else None
@@ -225,13 +323,21 @@ def process_span(span: dict[str, Any], *, seed: int = config.RANDOM_SEED) -> dic
         "evaluations.status": "completed",
     }
 
-    span_id = span.get("_id")
-    if span_id is not None:
-        DB.spans.update_one({"_id": span_id}, {"$set": update_fields})
-
+    # Cập nhật trace cha trước: nếu thất bại, span vẫn có thể được thử lại.
     trace_id = span.get("trace_id")
     if flag and trace_id is not None:
         DB.traces.update_one({"_id": trace_id}, {"$set": {"has_hallucination": True}})
+
+    span_id = span.get("_id")
+    if span_id is not None:
+        query: dict[str, Any] = {"_id": span_id}
+        claim_token = span.get("evaluations", {}).get("claim_token")
+        if claim_token is not None:
+            query.update({"evaluations.status": "processing", "evaluations.claim_token": claim_token})
+        DB.spans.update_one(query, {
+            "$set": update_fields,
+            "$unset": {"evaluations.claim_token": "", "evaluations.claimed_at": ""},
+        })
 
     return update_fields
 
@@ -247,37 +353,55 @@ def startup_cleanup(db: pymongo.database.Database, timeout_s: int = 60) -> int:
             {"evaluations.claimed_at": None},
         ],
     }
-    res = db.spans.update_many(query, {"$set": {"evaluations.status": "pending"}})
+    res = db.spans.update_many(query, {
+        "$set": {"evaluations.status": "pending"},
+        "$unset": {"evaluations.claim_token": "", "evaluations.claimed_at": ""},
+    })
     if res.modified_count > 0:
         print(f"[eval_worker] Reset {res.modified_count} spans ket 'processing' ve 'pending'")
     return int(res.modified_count)
 
 
+def _claim(query: dict[str, Any]) -> dict[str, Any] | None:
+    """Atomically claim a pending span, assigning a unique ownership token."""
+    return DB.spans.find_one_and_update(
+        {**query, "evaluations.status": "pending"},
+        {"$set": {
+            "evaluations.status": "processing",
+            "evaluations.claimed_at": datetime.now(timezone.utc),
+            "evaluations.claim_token": uuid.uuid4().hex,
+        }},
+        return_document=ReturnDocument.AFTER,
+    )
+
+
+def _process_claimed(span: dict[str, Any], *, seed: int) -> bool:
+    try:
+        process_span(span, seed=seed)
+        return True
+    except Exception as exc:
+        # Giữ claim ở trạng thái processing; tác vụ dọn claim quá hạn sẽ thử lại
+        # sau thời gian chờ, tránh lặp liên tục trên span luôn lỗi.
+        print(f"[eval_worker] Loi span {span.get('_id')}: {exc}")
+        return False
+
+
 def poll_once(batch_filter: str | None = None, *, seed: int = config.RANDOM_SEED) -> int:
     """Quét và xử lý tất cả các span đang pending trong database một lượt."""
-    query: dict[str, Any] = {"evaluations.status": "pending"}
+    query: dict[str, Any] = {}
     if batch_filter:
         query["$or"] = [
-            {"trace_id": {"$regex": f"^{batch_filter}"}},
+            {"trace_id": {"$regex": f"^{re.escape(batch_filter)}"}},
             {"tags": batch_filter},
         ]
 
     processed = 0
     while True:
-        span = DB.spans.find_one_and_update(
-            query,
-            {
-                "$set": {
-                    "evaluations.status": "processing",
-                    "evaluations.claimed_at": datetime.now(timezone.utc),
-                }
-            },
-            return_document=ReturnDocument.AFTER,
-        )
+        span = _claim(query)
         if span is None:
             break
-        process_span(span, seed=seed)
-        processed += 1
+        if _process_claimed(span, seed=seed):
+            processed += 1
 
     return processed
 
@@ -292,6 +416,7 @@ def poll_loop(
     print(f"[eval_worker] Fallback polling moi {interval_s}s (Ctrl+C de dung)...")
     try:
         while True:
+            startup_cleanup(DB)
             count = poll_once(batch_filter, seed=seed)
             if count == 0:
                 time.sleep(interval_s)
@@ -321,13 +446,25 @@ def run(
     try:
         pipeline = [{"$match": {"operationType": "insert"}}]
         print("[eval_worker] Bat dau watch MongoDB Change Streams tren spans...")
-        with DB.spans.watch(pipeline) as stream:
-            for change in stream:
-                doc = change.get("fullDocument")
-                if doc and doc.get("evaluations", {}).get("status") == "pending":
-                    if batch and batch not in doc.get("tags", []) and not str(doc.get("trace_id", "")).startswith(batch):
-                        continue
-                    process_span(doc, seed=seed)
+        # watch() mở con trỏ máy chủ trước khi quét span đang chờ. Các bản ghi
+        # thêm trong lúc quét được giữ trong stream; claim nguyên tử đảm bảo
+        # các trường hợp trùng lặp không gây ảnh hưởng.
+        with DB.spans.watch(pipeline, max_await_time_ms=500) as stream:
+            poll_once(batch, seed=seed)
+            next_recovery = time.monotonic() + 5
+            while stream.alive:
+                change = stream.try_next()
+                if change:
+                    doc = change.get("fullDocument")
+                    if doc and doc.get("evaluations", {}).get("status") == "pending":
+                        if not batch or batch in doc.get("tags", []) or str(doc.get("trace_id", "")).startswith(batch):
+                            span = _claim({"_id": doc["_id"]})
+                            if span is not None:
+                                _process_claimed(span, seed=seed)
+                if time.monotonic() >= next_recovery:
+                    startup_cleanup(DB)
+                    poll_once(batch, seed=seed)
+                    next_recovery = time.monotonic() + 5
     except (pymongo.errors.OperationFailure, pymongo.errors.PyMongoError) as exc:
         print(f"[eval_worker] Change Streams khong kha dung ({exc}). Chuyen sang fallback polling.")
         poll_loop(batch, seed=seed)

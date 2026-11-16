@@ -16,10 +16,10 @@ import pymongo.database
 
 from src import config
 
-# Workspace mac dinh theo budget seed (D7)
+# Workspace mặc định theo budget seed (D7)
 DEFAULT_WORKSPACE = "ws_banking"
 
-# Tap cac scenario hop le
+# Tập các scenario hợp lệ
 SCENARIOS = {
     "normal",
     "cached",
@@ -28,7 +28,7 @@ SCENARIOS = {
     "pricing_boundary",
 }
 
-# Module-level singleton MongoClient & Database
+# MongoClient và Database dùng chung ở cấp module
 CLIENT: pymongo.MongoClient = pymongo.MongoClient(config.MONGO_URI)
 DB: pymongo.database.Database = CLIENT[config.DB_NAME]
 
@@ -50,7 +50,7 @@ def _build_llm_span(
     tags = tags or ["simulated", scenario]
 
     if is_circuit_open:
-        # Ca ngat mach: duration = 0, khong ton phi provider, token = 0 (D3)
+        # Ca ngắt mạch: duration = 0, không tốn phí provider, token = 0 (D3)
         duration_ms = 0
         end_time = start_time
         usage = {
@@ -113,14 +113,14 @@ def _build_llm_span(
             else:
                 cache_read_tokens = int(input_tokens * rng.uniform(0.20, 0.45))
 
-        # Bat bien kinh te: cache_read_tokens <= input_tokens luon thoa man
+        # Bất biến kinh tế: cache_read_tokens <= input_tokens luôn thỏa mãn
         cache_read_tokens = min(cache_read_tokens, input_tokens)
         output_tokens = rng.randint(150, 600)
         cache_write_tokens = rng.randint(100, 400) if rng.random() < 0.20 else 0
         reasoning_tokens = rng.randint(50, 200) if rng.random() < 0.15 else 0
 
         if scenario == "agent_loop":
-            # Cap OK span output_tokens va duration duoi 2000ms tren luoi 2s de tranh sibling overlap (R1)
+            # Giới hạn output_tokens và duration của span OK dưới 2000ms trên lưới 2s để tránh sibling overlap (R1)
             output_tokens = min(output_tokens, 350)
 
         usage = {
@@ -145,7 +145,7 @@ def _build_llm_span(
         status_code = "OK"
 
         if is_hallucination:
-            # Output mau thuan truc tiep voi input context de NLI worker bat (D4)
+            # Output mâu thuẫn trực tiếp với input context để NLI worker bắt (D4)
             io_content = {
                 "input": {
                     "messages": [
@@ -309,7 +309,7 @@ def _build_trace(
     root_span_id = f"{span_prefix}_00"
     tags = ["simulated", scenario]
 
-    # D1: Neu budget dang circuit breaker open, tao 1 root span CIRCUIT_OPEN roi dung
+    # D1: Nếu budget đang circuit breaker open, tạo 1 root span CIRCUIT_OPEN rồi dừng
     if is_budget_circuit_open:
         tags.append("circuit_open")
         root_span = {
@@ -353,7 +353,7 @@ def _build_trace(
     current_time = base_start_time
 
     if scenario == "pricing_boundary":
-        # D5: 1 root + 1 LLM span, usage C1 co dinh
+        # D5: 1 root + 1 LLM span, usage C1 cố định
         c1_usage = {
             "input_tokens": 2100,
             "output_tokens": 420,
@@ -378,14 +378,14 @@ def _build_trace(
 
     elif scenario == "agent_loop":
         # D3: 1 root AGENT + 59 LLM children = 60 spans.
-        # Spans #1..#50 co status OK (gom root + 49 children); Spans #51..#60 co status CIRCUIT_OPEN (10 children)
+        # Spans #1..#50 có status OK (gồm root + 49 children); spans #51..#60 có status CIRCUIT_OPEN (10 children)
         max_spans = config.CIRCUIT_BREAKER_MAX_SPANS  # default 50
         total_children = 59
         trace_status = "circuit_open"
 
         for step in range(1, total_children + 1):
             child_id = f"{span_prefix}_{step:02d}"
-            # Span thu step + 1 trong trace (root la span #1)
+            # Span thứ step + 1 trong trace (root là span #1)
             span_number = step + 1
             is_circuit_open = span_number > max_spans
 
@@ -405,7 +405,7 @@ def _build_trace(
         end_time = child_spans[-1]["end_time"]
 
     elif scenario == "hallucination":
-        # D4: dung 1 LLM span mang expected_hallucination = True
+        # D4: dùng 1 LLM span mang expected_hallucination = True
         trace_status = "success"
         retriever_id = f"{span_prefix}_01"
         retriever_span = _build_retriever_span(
@@ -435,14 +435,14 @@ def _build_trace(
         end_time = llm_span["end_time"]
 
     else:
-        # normal hoac cached (D9: 2-6 child steps, phan phoi lech thap voi mean ~2.8)
+        # normal hoặc cached (D9: 2-6 child steps, phân phối lệch thấp với mean ~2.8)
         trace_status = "success"
-        # Ty trong so buoc: 2 (50%), 3 (30%), 4 (12%), 5 (6%), 6 (2%)
+        # Tỷ trọng số bước: 2 (50%), 3 (30%), 4 (12%), 5 (6%), 6 (2%)
         step_counts = [2, 3, 4, 5, 6]
         weights = [0.50, 0.30, 0.12, 0.06, 0.02]
         num_steps = rng.choices(step_counts, weights=weights)[0]
 
-        # Chon loai cho tung buoc; dam bao it nhat 1 buoc la LLM
+        # Chọn loại cho từng bước; đảm bảo ít nhất 1 bước là LLM
         kinds = rng.choices(["LLM", "RETRIEVER", "TOOL"], weights=[0.60, 0.20, 0.20], k=num_steps)
         if "LLM" not in kinds:
             kinds[-1] = "LLM"
@@ -507,7 +507,7 @@ def _build_trace(
         "created_at": base_start_time,
     }
 
-    # D6: Trace totals khoi tao bang 0, cost_engine se tinh va $inc sau
+    # D6: Trace totals khởi tạo bằng 0, cost_engine sẽ tính và $inc sau
     trace = {
         "_id": trace_id,
         "workspace_id": workspace,
@@ -543,18 +543,18 @@ def gen_trace(workspace: str, scenario: str, *, index: int | None = None) -> str
     if scenario not in SCENARIOS:
         raise ValueError(f"Scenario '{scenario}' khong hop le. Cac lua chon: {SCENARIOS}")
 
-    # D10: Su dung tien to tr_live_ va sp_live_
+    # D10: Sử dụng tiền tố tr_live_ và sp_live_
     if index is None:
         index = DB.traces.count_documents({"_id": {"$regex": "^tr_live_"}})
 
     trace_id = f"tr_live_{index:04d}"
     span_prefix = f"sp_live_{index:04d}"
 
-    # D1: Kiem tra circuit breaker truc tiep tu DB ma khong import budget_alert
+    # D1: Kiểm tra circuit breaker trực tiếp từ DB mà không import budget_alert
     budget_doc = DB.budgets.find_one({"workspace_id": workspace})
     is_budget_circuit_open = bool(budget_doc and budget_doc.get("circuit_breaker_open", False))
 
-    # Deterministic time khong goi datetime.now() (D10)
+    # Thời gian tất định không gọi datetime.now() (D10)
     base_start_time = datetime(2026, 10, 7, 12, 0, 0, tzinfo=timezone.utc) + timedelta(minutes=index)
     rng = random.Random(config.RANDOM_SEED + index)
 
@@ -585,7 +585,7 @@ def generate(traces: int, seed: int = config.RANDOM_SEED) -> list[str]:
 
     rng = random.Random(seed)
 
-    # D8: Mix gom 1 agent_loop + 5 hallucination + 2 pricing_boundary, con lai chia normal/cached
+    # D8: Gồm 1 agent_loop + 5 hallucination + 2 pricing_boundary, còn lại chia normal/cached
     num_non_special = traces - 8
     non_pb_scenarios = (
         ["agent_loop"]
@@ -594,10 +594,10 @@ def generate(traces: int, seed: int = config.RANDOM_SEED) -> list[str]:
     )
     rng.shuffle(non_pb_scenarios)
 
-    # 2 pricing_boundary giu moc thoi gian co dinh (D5, D8)
+    # 2 pricing_boundary giữ mốc thời gian cố định (D5, D8)
     all_scenarios = ["pricing_boundary", "pricing_boundary"] + non_pb_scenarios
 
-    # Kiem tra circuit breaker ban dau
+    # Kiểm tra circuit breaker ban đầu
     budget_doc = DB.budgets.find_one({"workspace_id": DEFAULT_WORKSPACE})
     is_budget_circuit_open = bool(budget_doc and budget_doc.get("circuit_breaker_open", False))
 
@@ -631,11 +631,11 @@ def generate(traces: int, seed: int = config.RANDOM_SEED) -> list[str]:
         all_traces.append(tr)
         all_spans.extend(sps)
 
-    # D10: Xoa docs sim truoc khi bulk insert de idempotent
+    # D10: Xóa docs sim trước khi bulk insert để idempotent
     DB.traces.delete_many({"_id": {"$regex": "^tr_sim_"}})
     DB.spans.delete_many({"_id": {"$regex": "^sp_sim_"}})
 
-    # Bulk insert voi ordered=False
+    # Bulk insert với ordered=False
     DB.traces.insert_many(all_traces, ordered=False)
     DB.spans.insert_many(all_spans, ordered=False)
 

@@ -8,7 +8,7 @@
 | Thành phần | Yêu cầu | Ghi chú |
 |---|---|---|
 | MongoDB Community | ≥ 7.0, **single-node replica set** (`replSetName: rs0`) | Change Streams không chạy trên standalone |
-| Python | 3.12 + venv có sẵn `.venv` | `pip install pymongo python-dotenv pytest flask` |
+| Python | 3.12 + venv có sẵn `.venv` | `pip install -r requirements.txt` |
 | mongosh | khuyến nghị, **không bắt buộc** | Thiếu thì `run_demo.py` tự fallback qua pymongo |
 | Node + OpenCode | tùy chọn (chế độ dùng thật) | `npm install -g opencode@2.0.26` + `opencode serve` |
 
@@ -23,7 +23,7 @@ mongosh --quiet --eval "db.hello().isWritablePrimary"   # phải trả true (n�
 
 ```powershell
 cd D:\traceleaf
-.venv\Scripts\python -m pip install pymongo python-dotenv pytest flask
+.venv\Scripts\python -m pip install -r requirements.txt
 Copy-Item .env.example .env          # sửa MONGO_URI nếu cần
 .venv\Scripts\python -c "from src.config import MONGO_URI; print(MONGO_URI)"
 ```
@@ -42,7 +42,7 @@ Nếu có mongosh, tương đương: `00_reset.js` → `01_collections.js` → `
 ```powershell
 .venv\Scripts\python run_demo.py            # trọn 10 bước, ~1 phút, checklist bước 9 phải ALL PASS
 .venv\Scripts\python run_demo.py --step 3   # chạy riêng 1 bước để debug
-.venv\Scripts\python -m pytest tests/ -q    # 55 tests (tự skip phần DB nếu Mongo chưa chạy)
+.venv\Scripts\python -m pytest tests/ -q    # 76 tests (tự skip phần DB nếu Mongo chưa chạy)
 ```
 
 Kết quả mẫu mỗi bước lưu ở `results/*.sample.json` (chỉ file `*.sample.json` mới được commit).
@@ -53,7 +53,25 @@ Kết quả mẫu mỗi bước lưu ở `results/*.sample.json` (chỉ file `*.
 .venv\Scripts\python -m src.dashboard --port 5000   # mở http://127.0.0.1:5000
 ```
 
-7 trang: Tổng quan · Traces · Ảo giác (duyệt đúng/sai) · Ngân sách (mở lại breaker khi kẹt) · Bảng giá (+ máy tính C1) · **Tối ưu NoSQL** (Explain Plan, WiredTiger, sandbox $jsonSchema, CDC Oplog) · Trực tiếp.
+Dashboard chỉ bind loopback; mọi POST phải là JSON, có header `X-TraceLeaf-Request: 1`; Origin nếu có phải khớp. Đây không phải xác thực: tiến trình cục bộ vẫn có thể gọi API.
+
+9 trang: Tổng quan · Lịch sử · Traces · Ảo giác · Ngân sách · Bảng giá · Tối ưu NoSQL · **Toàn vẹn** · Trực tiếp.
+
+Trang **Lịch sử** (`/#history`) tổng hợp mọi loại span theo ngày UTC. Chọn **Làm mới báo cáo** và xác nhận để tạo lại `history_daily`; bộ lọc chỉ áp dụng khi xem, không giới hạn dữ liệu được tổng hợp. Chi phí chưa tính được đếm riêng và chất lượng được tách theo evaluator. Dữ liệu nguồn đổi hoặc bị TTL xóa chỉ phản ánh sau lần làm mới tiếp theo; mốc hiển thị là lúc bắt đầu tổng hợp, không phải snapshot nhất quán.
+
+```powershell
+.venv\Scripts\python -m src.history_report --benchmark --output results/history_report.sample.json
+```
+
+Benchmark dùng database tạm riêng, không thay đổi database ứng dụng; thời gian đo được ghi vào file kết quả.
+
+Trang **Toàn vẹn** (`/#integrity`) kiểm tra chỉ đọc: để trống workspace để kiểm tra toàn hệ thống hoặc nhập workspace cụ thể, chọn **Kiểm tra dữ liệu**, sau đó có thể **Xuất JSON kết quả**. Bốn trạng thái phân biệt khớp, cần làm mới, chênh lệch và thiếu bằng chứng. Ngân sách không có sổ charge nên số dư chênh lệch không tự chứng minh sai.
+
+```powershell
+.venv\Scripts\python -m src.data_integrity --demo --output results/data_integrity.sample.json
+```
+
+Demo chỉ ghi và dọn database tạm riêng; không sửa chi phí hay ngân sách ứng dụng.
 
 ## 6. Chế độ dùng thật với OpenCode
 
@@ -77,7 +95,7 @@ DB đang ở chế độ dùng thật (đã xóa traces/spans/alerts demo, budge
 ## 8. Biến môi trường
 
 8 biến chính trong `.env` (xem `.env.example`): `MONGO_URI, DB_NAME, RANDOM_SEED, BUDGET_LIMIT_USD, ALERT_THRESHOLDS, CIRCUIT_BREAKER_MAX_SPANS, JUDGE_SAMPLE_RATE, NLI_MODEL_NAME`.
-Biến runtime tùy chọn (ngoài 8 biến, không commit): `OPENROUTER_API_KEY` (thẩm định và ngắt mạch sớm bằng TypeSafe Jev-1.14), `OPENCODE_BASE_URL` (mặc định `http://127.0.0.1:4096`), `OPENCODE_SERVER_USERNAME`/`OPENCODE_SERVER_PASSWORD`.
+Tùy chọn: `OPENROUTER_API_KEY` và `ENABLE_EXTERNAL_EVAL=false`. Jev mặc định tắt; khi bật cần key và chấp nhận gửi telemetry ra ngoài. Evaluation và semantic có hạn mức riêng: mỗi luồng tối đa 3 yêu cầu/60 giây/process. Demo dùng mock deterministic. Không commit key. Biến runtime OpenCode tùy chọn: `OPENCODE_BASE_URL` (mặc định `http://127.0.0.1:4096`), `OPENCODE_SERVER_USERNAME`/`OPENCODE_SERVER_PASSWORD`.
 
 ## 9. Sự cố thường gặp
 
@@ -88,4 +106,7 @@ Biến runtime tùy chọn (ngoài 8 biến, không commit): `OPENROUTER_API_KEY
 | Port 5000/4096 bận, process mồ côi | Tìm đúng PID theo command line rồi kill: `Get-CimInstance Win32_Process -Filter "Name='python.exe'" \| ? CommandLine -like '*src.dashboard*'` → `Stop-Process -Id <pid>`; đừng kill theo port đại khái |
 | `ServerSelectionTimeoutError`, test bị skip | MongoDB chưa chạy — khởi động service/replica set rồi chạy lại |
 | Checklist báo `pricing=3/7` | Seed cũ — chạy `run_demo.py --step 1` để nạp đủ 7 dòng giá |
-| `alerts = 3` không đạt trong demo | Đúng thiết kế với budget 5 USD: demo 200 traces chỉ chạm mốc 50% + breaker (2 alerts, không lặp) |
+| Các mốc 80%/100% không xuất hiện trong budget demo | Demo 200 traces thường chỉ đạt 50% + breaker; bước 9 thử đủ 3 ngưỡng trên workspace tạm rồi xóa |
+| Span chưa có giá | Bổ sung bảng giá phù hợp model và thời điểm, sau đó chạy lại cost engine; span vẫn chưa được tính phí |
+| Transaction tính phí hoặc sandbox thất bại | Kiểm tra MongoDB là replica set primary hoặc mongos; standalone không hỗ trợ transaction cần thiết |
+| Chi phí cũ không khớp | Span đã có `cost_usd` từ phiên bản cũ được xem là đã tính; đối chiếu span, trace và budget rồi phục hồi thủ công trước khi dùng số liệu |

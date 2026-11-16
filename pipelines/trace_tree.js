@@ -1,10 +1,10 @@
-// trace_tree.js — Aggregation & format tai lap cay trace va spans (P5).
-// Spec: docs/ke-hoach-trien-khai-code.md §5.7 va Ke hoach chi tiet §4.5.
-// Nhan trace_id tu tham so hoac mac dinh lay trace moi nhat / trace seed.
-// Uoc luong depth phan cap theo parent_span_id va in cay ra man hinh.
+// trace_tree.js — Aggregation & format tái lập cây trace và spans (P5).
+// Spec: docs/ke-hoach-trien-khai-code.md §5.7 và Kế hoạch chi tiết §4.5.
+// Nhận trace_id từ tham số hoặc mặc định lấy trace mới nhất / trace seed.
+// Ước lượng depth phân cấp theo parent_span_id và in cây ra màn hình.
 
 (function () {
-  // Lay trace_id tu bien toan cuc TRACE_ID hoac lay trace dau tien co trong db
+  // Lấy trace_id từ biến toàn cục TRACE_ID hoặc lấy trace đầu tiên có trong db
   let targetTraceId = typeof TRACE_ID !== "undefined" ? TRACE_ID : null;
 
   if (!targetTraceId) {
@@ -23,7 +23,7 @@
     print(`Trace: ${traceDoc._id} | Workspace: ${traceDoc.workspace_id} | Status: ${traceDoc.status} | Cost: ${traceDoc.total_cost_usd} USD | Duration: ${traceDoc.duration_ms}ms`);
   }
 
-  // Pipeline lay toan bo spans cua trace, sap xep theo start_time tang dan
+  // Pipeline lấy toàn bộ spans của trace, sắp xếp theo start_time tăng dần
   const pipeline = [
     {
       $match: {
@@ -55,7 +55,7 @@
   const spans = db.spans.aggregate(pipeline).toArray();
   print(`Total spans: ${spans.length}`);
 
-  // Tinh do sau (depth) phan cap dua tren parent_span_id
+  // Tính độ sâu (depth) phân cấp dựa trên parent_span_id
   const spanMap = {};
   spans.forEach(s => {
     spanMap[s._id] = s;

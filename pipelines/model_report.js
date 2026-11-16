@@ -1,7 +1,7 @@
-// model_report.js — Aggregation pipeline bao cao tong hop hieu nang va kinh te hoc LLM (P5).
-// Spec: docs/ke-hoach-trien-khai-code.md §5.7 va docs/LLM Observability Voi MongoDB.md §"Tong hop So lieu Bao cao".
-// Su dung $percentile approximate (t-digest) tren MongoDB 7.0+ de tinh P50/P95/P99 duration va TTFT.
-// Luu y: printjson ket qua va tu dong ghi file results/model_report.sample.json.
+// model_report.js — Aggregation pipeline báo cáo tổng hợp hiệu năng và kinh tế học LLM (P5).
+// Spec: docs/ke-hoach-trien-khai-code.md §5.7 và docs/LLM Observability Voi MongoDB.md §"Tổng hợp Số liệu Báo cáo".
+// Sử dụng $percentile approximate (t-digest) trên MongoDB 7.0+ để tính P50/P95/P99 duration và TTFT.
+// Lưu ý: printjson kết quả và tự động ghi file results/model_report.sample.json.
 
 (function () {
   const pipeline = [
@@ -60,13 +60,13 @@
   print("=== MODEL PERFORMANCE & COST REPORT (P5 Aggregation) ===");
   printjson(results);
 
-  // Ghi ket qua ra results/model_report.sample.json neu co fs (mongosh)
+  // Ghi kết quả ra results/model_report.sample.json nếu có fs (mongosh)
   try {
     if (typeof fs !== "undefined" && fs.writeFileSync) {
       fs.writeFileSync("results/model_report.sample.json", JSON.stringify(results, null, 2), "utf8");
       print("[model_report] Da luu results/model_report.sample.json");
     }
   } catch (err) {
-    // fs khong kha dung trong mot so moi truong shell
+    // fs không khả dụng trong một số môi trường shell
   }
 })();
