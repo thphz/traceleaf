@@ -1,10 +1,10 @@
-// 03_seed.js — Seed du lieu nen (P1): bang gia 2 ky + budget + 1 trace banking tinh.
-// Spec: docs/ke-hoach-trien-khai-code.md §5.3. Chay sau 01_collections.js.
-// Idempotent: pricing/budget deleteMany toan collection; trace/span chi xoa dung seed _id.
+// 03_seed.js — Seed dữ liệu nền (P1): bảng giá 2 kỳ + budget + 1 trace banking tĩnh.
+// Spec: docs/ke-hoach-trien-khai-code.md §5.3. Chạy sau 01_collections.js.
+// Idempotent: pricing/budget deleteMany toàn collection; trace/span chỉ xóa đúng seed _id.
 
 (function () {
-  // --- 1. model_pricing: 2 ky gia, nguyen van §5.3 ---
-  // Nhan q2/q3 la ky noi bo (khong theo quy duong lich) — giu nguyen, dung doi.
+  // --- 1. model_pricing: 2 kỳ giá, nguyên văn §5.3 ---
+  // Nhãn q2/q3 là kỳ nội bộ (không theo quý dương lịch) — giữ nguyên, đừng đổi.
   db.model_pricing.deleteMany({});
   db.model_pricing.insertMany([
     { _id: "price_openai_gpt4o_q2", provider: "openai",
@@ -19,22 +19,22 @@
       unit: "USD_PER_1M_TOKENS",
       rates: { uncached_input: 2.50, cache_read_input: 1.25, cache_write_input: 2.50,
                standard_output: 10.00, reasoning_output: 10.00 } },
-    // P2b: gia cong bo z.ai cho glm-5.3-flash (tra ngay 12/10/2026,
+    // P2b: giá công bố z.ai cho glm-5.3-flash (tra ngày 12/10/2026,
     // https://docs.z.ai/guides/overview/pricing — USD/1M):
-    // input 0.15, cached 0.03, output 0.50; cache_write = uncached (API khong tach),
-    // reasoning = output (tinh nhu output). effective_from = ngay tra gia.
+    // input 0.15, cached 0.03, output 0.50; cache_write = uncached (API không tách),
+    // reasoning = output (tính như output). effective_from = ngày tra giá.
     { _id: "price_zai_glm53flash_202610", provider: "zai",
       model_pattern: "glm-5\\.3-flash",
       effective_from: ISODate("2026-10-12"), effective_to: null,
       unit: "USD_PER_1M_TOKENS",
       rates: { uncached_input: 0.15, cache_read_input: 0.03, cache_write_input: 0.15,
                standard_output: 0.50, reasoning_output: 0.50 } },
-    // Seed OR 15/10/2026: gia kenh OpenRouter (GET https://openrouter.ai/api/v1/models,
-    // don vi goc USD/token -> x1M; source + ngay fetch luu kem de truy vet kenh thanh toan).
-    // Truong API khong cong bo thi gia dinh theo tien le P2b va GHI RO tai day:
+    // Seed OR 15/10/2026: giá kênh OpenRouter (GET https://openrouter.ai/api/v1/models,
+    // đơn vị gốc USD/token -> x1M; source + ngày fetch lưu kèm để truy vết kênh thanh toán).
+    // Trường API không công bố thì giả định theo tiền lệ P2b và GHI RÕ tại đây:
     // cache_write = uncached, reasoning = standard_output.
-    // Hieu luc tu 15/10 tro di (lookup lay ban effective_from moi nhat khi trung pattern,
-    // vd glm-5.3-flash tu 15/10 se dung gia OR thay vi gia z.ai 12/10 — dung ban chat gia dong).
+    // Hiệu lực từ 15/10 trở đi (lookup lấy bản effective_from mới nhất khi trùng pattern,
+    // vd glm-5.3-flash từ 15/10 sẽ dùng giá OR thay vì giá z.ai 12/10 — đúng bản chất giá động).
     { _id: "price_or_deepseek_v41flash_202610", provider: "openrouter",
       model_pattern: "^deepseek/deepseek-v4\\.1-flash$",
       effective_from: ISODate("2026-10-15"), effective_to: null,
@@ -62,7 +62,7 @@
   ]);
   print("[03] model_pricing: " + db.model_pricing.countDocuments({}) + " docs (ky vong 7: 2 gpt-4o + 1 glm z.ai + 4 openrouter).");
 
-  // --- 2. budgets: doc env neu co, fallback 5.0 / [0.5,0.8,1.0] ---
+  // --- 2. budgets: đọc env nếu có, fallback 5.0 / [0.5,0.8,1.0] ---
   const budgetLimit = parseFloat(process.env.BUDGET_LIMIT_USD || "5.0");
   const thresholds = process.env.ALERT_THRESHOLDS
     ? process.env.ALERT_THRESHOLDS.split(",").map((s) => parseFloat(s.trim()))
@@ -80,9 +80,9 @@
   });
   print("[03] budgets: workspace ws_banking, limit " + budgetLimit);
 
-  // --- 3. Trace tinh banking (portfolio 889) theo JSON mau chuong 4 file nghien cuu ---
-  // Quyet dinh da chot: cost_usd=null cho P3 tinh; evaluations chi {status:"pending"} cho P4b cham;
-  // totals=0 giu bat bien tong sau P3; workspace_id="ws_banking" de khop budget seed.
+  // --- 3. Trace tĩnh banking (portfolio 889) theo JSON mẫu chương 4 file nghiên cứu ---
+  // Quyết định đã chốt: cost_usd=null cho P3 tính; evaluations chỉ {status:"pending"} cho P4b chấm;
+  // totals=0 giữ bất biến tổng sau P3; workspace_id="ws_banking" để khớp budget seed.
   const TRACE_ID = "tr_seed_banking";
   const ROOT_ID = "sp_seed_banking_root";
   const LLM_ID = "sp_seed_banking_llm";
@@ -150,7 +150,7 @@
         top_p: 0.95,
         max_tokens: NumberInt(1500)
       },
-      // Case C1: input 2100 / cache_read 1536 / output 420 -> P3 tinh ra 0.00753 USD voi gia Q3
+      // Case C1: input 2100 / cache_read 1536 / output 420 -> P3 tính ra 0.00753 USD với giá Q3
       usage: {
         input_tokens: NumberInt(2100),
         output_tokens: NumberInt(420),

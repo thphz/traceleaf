@@ -26,6 +26,7 @@ def mongo_client():
 def client(mongo_client):
     dash.app.config["TESTING"] = True
     with dash.app.test_client() as c:
+        c.environ_base["HTTP_X_TRACELEAF_REQUEST"] = "1"
         yield c
     db = mongo_client[config.DB_NAME]
     db.traces.delete_many({"workspace_id": TEST_WS})
@@ -171,7 +172,7 @@ def test_db_explain_endpoint(client):
 
 def test_db_validate_test_endpoint(client, mongo_client):
     """Kiem tra /api/db/validate-test bat dung loi $jsonSchema strict 121 khi vi pham."""
-    # 1. Invalid doc: thieu truong bat buoc operation_name
+    # 1. Tài liệu không hợp lệ: thiếu trường bắt buộc operation_name
     invalid_doc = {
         "trace_id": "tr_test_val_01",
         "span_kind": "LLM",
@@ -184,7 +185,7 @@ def test_db_validate_test_endpoint(client, mongo_client):
     assert d_bad["valid"] is False
     assert d_bad["error_code"] == 121
 
-    # 2. Valid doc
+    # 2. Tài liệu hợp lệ
     valid_doc = {
         "trace_id": "tr_test_val_02",
         "span_kind": "LLM",

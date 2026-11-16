@@ -32,7 +32,7 @@ TEST_SPAN_PREFIX = "sp_test_p4b_"
 
 
 # ==============================================================================
-# PHAN 1: UNIT TEST TINH KHIET (KHONG CAN MONGODB)
+# PHẦN 1: UNIT TEST TINH KHIẾT (KHÔNG CẦN MONGODB)
 # ==============================================================================
 
 def test_unit_nli_score_deterministic():
@@ -58,7 +58,7 @@ def test_unit_nli_score_hallucination_above_threshold():
     assert 0.5 <= score <= 1.0
     assert 0.70 <= score <= 0.95
 
-    # Test cac bien the metadata khac (tags, metadata phang)
+    # Test các biến thể metadata khác (tags, metadata phẳng)
     span_tags = {
         "_id": "sp_unit_hal_02",
         "span_kind": "LLM",
@@ -92,7 +92,7 @@ def test_unit_should_sample_deterministic_and_error():
         "_id": "sp_unit_err_01",
         "status": {"code": "ERROR"},
     }
-    # Span loi luon tra ve True bat ke seed hay ty le
+    # Span lỗi luôn trả về True bất kể seed hay tỷ lệ
     assert ew.should_sample(error_span, seed=42) is True
     assert ew.should_sample(error_span, seed=999) is True
 
@@ -100,7 +100,7 @@ def test_unit_should_sample_deterministic_and_error():
         "_id": "sp_unit_norm_samp_01",
         "status": {"code": "OK"},
     }
-    # Tinh tat dinh voi cung span va seed
+    # Tính tất định với cùng span và seed
     res1 = ew.should_sample(normal_span, seed=42)
     res2 = ew.should_sample(normal_span, seed=42)
     assert res1 == res2
@@ -127,7 +127,9 @@ def test_unit_judge_rationale_contents():
 
 def test_unit_evaluate_with_jev_mocked(monkeypatch):
     """Kiem tra tich hop TypeSafe Jev-1.14 khi co API key va response JSON hop le."""
-    monkeypatch.setenv("OPENROUTER_API_KEY", "sk-or-test-mock-key")
+    monkeypatch.setattr(config, "OPENROUTER_API_KEY", "sk-or-test-mock-key")
+    monkeypatch.setattr(config, "ENABLE_EXTERNAL_EVAL", True)
+    ew.RATE_LIMITER.reset()
 
     class FakeResponse:
         def __enter__(self):
@@ -137,7 +139,7 @@ def test_unit_evaluate_with_jev_mocked(monkeypatch):
             pass
 
         def read(self):
-            # Jev primitive noul tra ve { "answers": { "is_hallucination": { "noul": 0.15 } } }
+            # Jev primitive noul trả về { "answers": { "is_hallucination": { "noul": 0.15 } } }
             return b'{"answers":{"is_hallucination":{"type":"noul","noul":0.15}}}'
 
     def fake_urlopen(req, timeout=3.5):
@@ -148,7 +150,8 @@ def test_unit_evaluate_with_jev_mocked(monkeypatch):
     monkeypatch.setattr(ew.urllib.request, "urlopen", fake_urlopen)
 
     span = {
-        "_id": "sp_jev_test_01",
+        "_id": "sp_jev_live_01",
+        "span_kind": "LLM",
         "io": {
             "input": {"messages": [{"role": "user", "content": "What is Python?"}]},
             "output": {"content": "Python is a programming language."},
@@ -169,7 +172,6 @@ def test_unit_evaluate_with_jev_mocked(monkeypatch):
     rationale_err = ew.judge(err_span, seed=42)
     assert "ERROR" in rationale_err
 
-
     tool_span = {
         "_id": "sp_jev_tool_01",
         "span_kind": "TOOL",
@@ -179,6 +181,215 @@ def test_unit_evaluate_with_jev_mocked(monkeypatch):
         },
     }
     assert ew.evaluate_with_jev(tool_span) is None
+
+
+def test_unit_evaluate_with_jev_opt_in_default_disabled(monkeypatch):
+    """Kiem tra mac dinh ENABLE_EXTERNAL_EVAL = False se khong goi Jev."""
+    monkeypatch.setattr(config, "OPENROUTER_API_KEY", "sk-or-test-mock-key")
+    monkeypatch.setattr(config, "ENABLE_EXTERNAL_EVAL", False)
+    ew.RATE_LIMITER.reset()
+
+    http_calls = 0
+
+    def fail_call(req, *args, **kwargs):
+        nonlocal http_calls
+        http_calls += 1
+        raise AssertionError("Khong duoc goi HTTP khi chua opt-in")
+
+    monkeypatch.setattr(ew.urllib.request, "urlopen", fail_call)
+
+    span = {
+        "_id": "sp_jev_optin_01",
+        "span_kind": "LLM",
+        "io": {
+            "input": {"messages": [{"role": "user", "content": "hi"}]},
+            "output": {"content": "hello"},
+        },
+    }
+    assert ew.evaluate_with_jev(span) is None
+    assert http_calls == 0
+
+
+def test_unit_evaluate_with_jev_rate_limiter_max_3(monkeypatch):
+    """Kiem tra sliding window limiter gioi han 3 calls / cua so, cuoc goi 4 tra None."""
+    monkeypatch.setattr(config, "OPENROUTER_API_KEY", "sk-or-test-mock-key")
+    monkeypatch.setattr(config, "ENABLE_EXTERNAL_EVAL", True)
+    ew.RATE_LIMITER.reset()
+
+    class FakeResponse:
+        def __enter__(self): return self
+        def __exit__(self, *args): pass
+        def read(self): return b'{"answers":{"is_hallucination":{"noul":0.10}}}'
+
+    http_calls = 0
+
+    def counting_call(req, *args, **kwargs):
+        nonlocal http_calls
+        http_calls += 1
+        return FakeResponse()
+
+    monkeypatch.setattr(ew.urllib.request, "urlopen", counting_call)
+
+    span = {
+        "_id": "sp_jev_rl_01",
+        "span_kind": "LLM",
+        "io": {
+            "input": {"messages": [{"role": "user", "content": "test"}]},
+            "output": {"content": "response"},
+        },
+    }
+
+    # 3 cuộc gọi đầu: thành công
+    for _ in range(3):
+        res = ew.evaluate_with_jev(span)
+        assert res is not None
+        assert res["score"] == 0.10
+    assert http_calls == 3
+
+    # Cuộc gọi thứ 4: rate limit chặn, fallback None mà không gọi HTTP thêm
+    res4 = ew.evaluate_with_jev(span)
+    assert res4 is None
+    assert http_calls == 3
+
+
+def test_unit_rate_limiters_are_independent(monkeypatch):
+    """Kiem tra limiter cua eval_worker va budget_alert hoat dong rieng biet per process."""
+    from src import budget_alert as ba
+
+    ew.RATE_LIMITER.reset()
+    ba.RATE_LIMITER.reset()
+
+    # Dùng hết hạn mức của worker (3 lần gọi)
+    assert ew.RATE_LIMITER.acquire() is True
+    assert ew.RATE_LIMITER.acquire() is True
+    assert ew.RATE_LIMITER.acquire() is True
+    assert ew.RATE_LIMITER.acquire() is False
+
+    # Budget alert limiter vẫn còn nguyên 3 lượt
+    assert ba.RATE_LIMITER.acquire() is True
+    assert ba.RATE_LIMITER.acquire() is True
+    assert ba.RATE_LIMITER.acquire() is True
+    assert ba.RATE_LIMITER.acquire() is False
+
+
+def test_unit_evaluate_with_jev_skips_simulated_and_test(monkeypatch):
+    """Direct evaluate_with_jev phai bo qua span simulated/test de giu tinh tat dinh."""
+    monkeypatch.setattr(config, "OPENROUTER_API_KEY", "sk-or-test-mock-key")
+    monkeypatch.setattr(config, "ENABLE_EXTERNAL_EVAL", True)
+    ew.RATE_LIMITER.reset()
+
+    http_calls = 0
+
+    def fail_call(req, *args, **kwargs):
+        nonlocal http_calls
+        http_calls += 1
+        raise AssertionError("HTTP khong duoc goi cho simulated/test span")
+
+    monkeypatch.setattr(ew.urllib.request, "urlopen", fail_call)
+
+    sim_span = {
+        "_id": "sp_sim_0001",
+        "trace_id": "tr_sim_0001",
+        "span_kind": "LLM",
+        "tags": ["simulated"],
+        "io": {"input": {"messages": [{"role": "user", "content": "hi"}]}, "output": {"content": "ok"}},
+    }
+    test_span = {
+        "_id": "sp_test_0001",
+        "trace_id": "tr_test_0001",
+        "span_kind": "LLM",
+        "tags": ["test"],
+        "io": {"input": {"messages": [{"role": "user", "content": "hi"}]}, "output": {"content": "ok"}},
+    }
+    assert ew.evaluate_with_jev(sim_span) is None
+    assert ew.evaluate_with_jev(test_span) is None
+    assert http_calls == 0
+
+
+def test_unit_evaluate_with_jev_safe_error_logging(monkeypatch, capsys):
+    """Kiem tra log loi an toan, khong lam lo secret hay prompt content."""
+    secret_key = "sk-super-secret-key-987654321"
+    monkeypatch.setattr(config, "OPENROUTER_API_KEY", secret_key)
+    monkeypatch.setattr(config, "ENABLE_EXTERNAL_EVAL", True)
+    ew.RATE_LIMITER.reset()
+
+    def error_urlopen(req, *args, **kwargs):
+        raise urllib.error.URLError("connection refused")
+
+    monkeypatch.setattr(ew.urllib.request, "urlopen", error_urlopen)
+
+    span = {
+        "_id": "sp_safe_log_01",
+        "span_kind": "LLM",
+        "io": {
+            "input": {"messages": [{"role": "user", "content": "secret_user_query_data"}]},
+            "output": {"content": "secret_assistant_response_data"},
+        },
+    }
+
+    res = ew.evaluate_with_jev(span)
+    assert res is None
+
+    captured = capsys.readouterr()
+    assert secret_key not in captured.out
+    assert secret_key not in captured.err
+    assert "secret_user_query_data" not in captured.out
+    assert "secret_assistant_response_data" not in captured.out
+    assert "External evaluation API unavailable" in captured.out
+
+
+def test_unit_eval_worker_limiter_20_threads_concurrency():
+    """Kiem tra limiter eval_worker co lap duoi 20 threads dong thoi: dung 3 True, 17 False."""
+    import threading
+
+    limiter = ew.SlidingWindowRateLimiter(max_calls=3, window_seconds=60.0)
+    results = []
+    lock = threading.Lock()
+
+    def worker():
+        acquired = limiter.acquire()
+        with lock:
+            results.append(acquired)
+
+    threads = [threading.Thread(target=worker) for _ in range(20)]
+    for t in threads:
+        t.start()
+    for t in threads:
+        t.join()
+
+    assert len(results) == 20
+    assert results.count(True) == 3
+    assert results.count(False) == 17
+    with limiter._lock:
+        assert len(limiter._timestamps) == 3
+
+
+def test_unit_eval_worker_limiter_sliding_window_expiration(monkeypatch):
+    """Kiem tra limiter eval_worker nhan lai quota sau khi het cua so 60 giay."""
+    import time
+
+    simulated_time = [1000.0]
+    monkeypatch.setattr(time, "monotonic", lambda: simulated_time[0])
+    limiter = ew.SlidingWindowRateLimiter(max_calls=3, window_seconds=60.0)
+
+    # 3 lần đầu tại t=1000.0 thành công
+    assert limiter.acquire() is True
+    assert limiter.acquire() is True
+    assert limiter.acquire() is True
+    # Lần 4 tại t=1000.0 bị chặn
+    assert limiter.acquire() is False
+
+    # Tiến thêm 30s (t=1030.0) -> vẫn còn trong cửa sổ 60s, vẫn bị chặn
+    simulated_time[0] = 1030.0
+    assert limiter.acquire() is False
+
+    # Tiến thêm 31s nữa (t=1061.0, tổng 61s > 60s) -> 3 timestamp cũ hết hạn, quota được phục hồi
+    simulated_time[0] = 1061.0
+    assert limiter.acquire() is True
+    assert limiter.acquire() is True
+    assert limiter.acquire() is True
+    assert limiter.acquire() is False
+
 
 @pytest.mark.parametrize("already_claimed", [True, False])
 def test_stream_opens_before_scan_and_claims_overlapping_insert(monkeypatch, already_claimed):
@@ -239,7 +450,7 @@ def test_failed_claim_does_not_stop_polling(monkeypatch):
 
 
 # ==============================================================================
-# PHAN 2: INTEGRATION TEST TREN MONGODB THAT (WORKSPACE ws_test_p4b)
+# PHẦN 2: INTEGRATION TEST TRÊN MONGODB THẬT (WORKSPACE ws_test_p4b)
 # ==============================================================================
 
 @pytest.fixture(scope="session")
@@ -264,7 +475,7 @@ def clean_workspace(mongo_client, fast_latency):
     """Fixture khoi tao va don dep workspace test ws_test_p4b, bao toan ws_banking."""
     db = mongo_client[config.DB_NAME]
 
-    # Ghi nhan trang thai ban dau cua ws_banking de kiem tra tinh nguyen ven
+    # Ghi nhận trạng thái ban đầu của ws_banking để kiểm tra tính nguyên vẹn
     banking_traces_before = db.traces.count_documents({"workspace_id": "ws_banking"})
     banking_spans_before = db.spans.count_documents({"trace_id": {"$regex": "^tr_"}})
 
@@ -273,12 +484,12 @@ def clean_workspace(mongo_client, fast_latency):
         db.traces.delete_many({"_id": {"$regex": f"^{TEST_TRACE_PREFIX}"}})
         db.spans.delete_many({"_id": {"$regex": f"^{TEST_SPAN_PREFIX}"}})
 
-    # Don dep truoc khi chay test
+    # Dọn dẹp trước khi chạy test
     _cleanup()
 
     yield db
 
-    # Teardown: don dep va kiem tra khong de lai rac tren DB
+    # Teardown: dọn dẹp và kiểm tra không để lại rác trên DB
     _cleanup()
 
     leftover_traces = db.traces.count_documents({"workspace_id": TEST_WS})
@@ -286,7 +497,7 @@ def clean_workspace(mongo_client, fast_latency):
     assert leftover_traces == 0, f"Rac ton dong: {leftover_traces} traces trong {TEST_WS}"
     assert leftover_spans == 0, f"Rac ton dong: {leftover_spans} spans trong {TEST_WS}"
 
-    # Bao toan ws_banking khong bi can thiep
+    # Bảo toàn ws_banking không bị can thiệp
     banking_traces_after = db.traces.count_documents({"workspace_id": "ws_banking"})
     assert banking_traces_after == banking_traces_before, "ws_banking bi thay doi so luong trace!"
 
@@ -370,10 +581,10 @@ def test_db_live_hallucination_span_and_parent_trace(clean_workspace):
     _insert_test_trace(db, trace_id, has_hallucination=False)
     span_doc = _insert_test_span(db, span_id, trace_id, is_hallucination=True)
 
-    # Xu ly span
+    # Xử lý span
     update_result = ew.process_span(span_doc, seed=42)
 
-    # Kiem tra ket qua tren span
+    # Kiểm tra kết quả trên span
     updated_span = db.spans.find_one({"_id": span_id})
     assert updated_span is not None
     assert updated_span["evaluations"]["status"] == "completed"
@@ -382,7 +593,7 @@ def test_db_live_hallucination_span_and_parent_trace(clean_workspace):
     assert updated_span["evaluations"]["hallucination"]["model"] == config.NLI_MODEL_NAME
     assert updated_span["evaluations"]["hallucination"]["evaluator_type"] == "nli_classifier"
 
-    # Kiem tra trace cha duoc bat co has_hallucination = True
+    # Kiểm tra trace cha được bật cờ has_hallucination = True
     parent_trace = db.traces.find_one({"_id": trace_id})
     assert parent_trace is not None
     assert parent_trace["has_hallucination"] is True
@@ -417,11 +628,11 @@ def test_db_startup_cleanup_resets_stuck_processing(clean_workspace):
     span_id = f"{TEST_SPAN_PREFIX}stuck_01"
 
     _insert_test_trace(db, trace_id)
-    # Span bi ket processing cach day 120 giay
+    # Span bị kẹt processing cách đây 120 giây
     stuck_time = datetime.now(timezone.utc) - timedelta(seconds=120)
     _insert_test_span(db, span_id, trace_id, eval_status="processing", claimed_at=stuck_time)
 
-    # Chay startup cleanup
+    # Chạy startup cleanup
     reclaimed = ew.startup_cleanup(db, timeout_s=60)
     assert reclaimed >= 1
 
@@ -443,22 +654,22 @@ def test_db_poll_once_batch_processing(clean_workspace):
     _insert_test_span(db, f"{TEST_SPAN_PREFIX}batch_02", trace_norm_id, is_hallucination=False)
     _insert_test_span(db, f"{TEST_SPAN_PREFIX}batch_03", trace_norm_id, is_hallucination=False)
 
-    # Chay poll_once loc theo prefix cua test
+    # Chạy poll_once lọc theo prefix của test
     processed_count = ew.poll_once(batch_filter=TEST_TRACE_PREFIX, seed=42)
     assert processed_count == 3
 
-    # Kiem tra ca 3 spans deu da completed
+    # Kiểm tra cả 3 spans đều đã completed
     completed_spans = db.spans.count_documents({
         "_id": {"$regex": f"^{TEST_SPAN_PREFIX}"},
         "evaluations.status": "completed",
     })
     assert completed_spans == 3
 
-    # Trace hallucination phai co flag True
+    # Trace hallucination phải có flag True
     trace_hal = db.traces.find_one({"_id": trace_hal_id})
     assert trace_hal["has_hallucination"] is True
 
-    # Trace normal phai giu flag False
+    # Trace normal phải giữ flag False
     trace_norm = db.traces.find_one({"_id": trace_norm_id})
     assert trace_norm["has_hallucination"] is False
 

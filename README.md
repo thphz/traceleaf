@@ -68,6 +68,8 @@ APM truyền thống chỉ biết **HTTP 200 + độ trễ**, nhưng với LLM:
 - 🤖 **Collector OpenCode** — ingest session agent thật → đối chiếu cost tự tính vs OpenCode báo
 - 📊 **Aggregation $percentile & $graphLookup** — P50/P95/P99 latency + TTFT theo model (t-digest) + duyệt đồ thị đệ quy cây trace
 - 🗄️ **Kỹ nghệ NoSQL & Schema Validator** — `$jsonSchema` strict (bắt mã lỗi 121) + 5 chỉ mục compound/partial/TTL + Explain Plan trực quan đối chứng COLLSCAN vs IXSCAN
+- 📈 **Lịch sử chi phí và chất lượng** — materialized view `history_daily` tổng hợp mọi loại span theo ngày UTC, workspace, loại span và model; làm mới thủ công, tách chi phí chưa tính và evaluator.
+- 🔎 **Toàn vẹn dữ liệu** — kiểm tra chỉ đọc trên snapshot MongoDB, đối chiếu trace/span, tham chiếu, materialized view, trạng thái xử lý và ngân sách; xuất kết quả JSON.
 
 
 ---
@@ -112,8 +114,9 @@ Database **`traceleaf`** — toàn bộ dùng **Regular Document Collections**.
 | `model_pricing` | Bảng giá động theo thời gian | `provider`, `model_pattern` (regex), `effective_from/to`, `rates{...}` |
 | `budgets` | Ngân sách theo workspace | `budget_limit_usd`, `current_spend_usd`, `triggered[]`, `circuit_breaker_open` |
 | `alerts` | Lịch sử cảnh báo (sinh runtime) | `level: WARN_50 / WARN_80 / HARD_100 / CIRCUIT_BREAKER` |
+| `history_daily` | Báo cáo dẫn xuất tạo khi làm mới | Bucket theo ngày UTC, workspace, loại span, provider, model và evaluator; metadata lần tổng hợp |
 
-> `alerts` **không có validator và không thuộc 4 collections tạo ở P1** — collection này sinh runtime bởi `budget_alert` (chủ đích thiết kế, xem §6 AGENTS.md).
+> `alerts` **không có validator và không thuộc 4 collections tạo ở P1**. `history_daily` là collection dẫn xuất có validator riêng, được dashboard tạo khi làm mới báo cáo, không thuộc P1 và không thay thế dữ liệu nguồn.
 
 ---
 
@@ -173,12 +176,14 @@ traceleaf/
 │   ├── cost_engine.py           # công thức 4.1-4.4 (P3)
 │   ├── budget_alert.py          # 3 tầng cảnh báo + circuit breaker (P4a)
 │   ├── eval_worker.py           # worker NLI/judge bất đồng bộ (P4b)
+│   ├── history_report.py        # báo cáo lịch sử materialized và benchmark cách ly
+│   ├── data_integrity.py        # kiểm tra snapshot chỉ đọc và demo cách ly
 │   └── dashboard.py             # dashboard Flask + SSE realtime (P7, ĐÃ CÓ)
 ├── pipelines/
 │   ├── model_report.js          # $percentile theo model (P5, ĐÃ CÓ)
 │   └── trace_tree.js            # tái lập cây trace (P5, ĐÃ CÓ)
 ├── templates/
-│   └── dashboard.html           # UI dashboard 7 trang (P7, ĐÃ CÓ)
+│   └── dashboard.html           # UI dashboard 9 trang
 ├── static/
 │   ├── dashboard.css            # style ops-console Light-first + dark mode (P7)
 │   └── dashboard.js             # fetch JSON + SSE realtime + router hash (P7)
@@ -189,6 +194,8 @@ traceleaf/
 │   ├── test_eval_worker.py      # NLI deterministic + live Jev-1.14 (P4b, ĐÃ CÓ)
 │   ├── test_dashboard.py        # API + SSE + NoSQL engine stats/explain (P7, ĐÃ CÓ)
 │   ├── test_dashboard_regressions.py # retry ingest và sandbox
+│   ├── test_history_report.py   # báo cáo lịch sử, API và refresh cách ly
+│   ├── test_data_integrity.py   # kiểm thử đối soát snapshot và API
 │   ├── test_run_dashboard.py    # timeout và dừng tiến trình
 │   └── test_budget_alert.py     # ngưỡng 50/80/100 + breaker + semantic loop Jev (P4a, ĐÃ CÓ)
 ├── results/                     # kết quả chạy phục vụ báo cáo (P5-P6)
@@ -244,6 +251,8 @@ cp .env.example .env
 python -c "from src.config import MONGO_URI; print(MONGO_URI)"
 ```
 
+8 biến lõi nằm trong `.env.example`; `OPENROUTER_API_KEY` và `ENABLE_EXTERNAL_EVAL=false` là tùy chọn. Jev mặc định tắt; chỉ bật khi có key và chấp nhận gửi telemetry ra ngoài. Evaluation và semantic có hạn mức riêng: tối đa 3 yêu cầu/60 giây/process mỗi luồng. Demo dùng mock deterministic.
+
 ### 3. Khởi tạo database (P1)
 
 ```bash
@@ -293,7 +302,9 @@ python run_demo.py --step 3   # chạy riêng bước 3 để debug
 .venv\Scripts\python -m src.dashboard --port 5000   # mở http://127.0.0.1:5000
 ```
 
-7 trang:
+Dashboard chỉ bind loopback. Mọi POST phải dùng JSON và header `X-TraceLeaf-Request: 1`; nếu có Origin, Origin phải khớp. Đây không phải xác thực: tiến trình cục bộ vẫn có thể gọi API.
+
+9 trang:
 1. **Tổng quan** — 6 KPI cards, 4 biểu đồ Chart.js (P50/P95/P99 latency, tokens composition, workload LLM vs Tool, chi phí model), quản trị ngân sách đa workspace, thước đo Trust Score.
 2. **Traces** — Waterfall Gantt Chart (Smart Scale / Real time), Split Inspector 4 tabs (I/O, Tokens & Chi phí công thức 4.1–4.4, Ảo giác, Raw JSON).
 3. **Ảo giác** — Hàng đợi span bị gắn cờ bởi NLI / TypeSafe Jev-1.14 kèm thẩm định Người dùng (Đúng / Sai).
@@ -301,6 +312,25 @@ python run_demo.py --step 3   # chạy riêng bước 3 để debug
 5. **Bảng giá** — Định mức 7 cấu hình giá động theo thời gian kèm Máy tính mô phỏng tương tác (Interactive Cost Playground).
 6. **Tối ưu NoSQL** — Phân tích nén WiredTiger, RAM Partial Index, Explain Plan trực quan đối chứng COLLSCAN vs IXSCAN, Sandbox $jsonSchema strict (mã lỗi 121), và giám sát Oplog Change Streams.
 7. **Trực tiếp** — Tự động bắt telemetry từ phiên OpenCode đang chạy, tính phí và đối chiếu số liệu thời gian thực.
+8. **Lịch sử** — làm mới thủ công materialized view, lọc ngày UTC/workspace/loại span/provider/model, xem chi phí đã tính, token, cache và chất lượng theo evaluator.
+9. **Toàn vẹn dữ liệu** — kiểm tra chỉ đọc theo workspace hoặc toàn hệ thống; xem chi tiết và xuất JSON kết quả đang xem.
+
+Trung tâm đối soát phân biệt **khớp**, **cần làm mới**, **chênh lệch cần kiểm tra** và **chưa đủ dữ liệu kết luận**. Các kết quả dựa trên dữ liệu còn lưu tại một snapshot, không tự sửa dữ liệu. Ngân sách không có sổ charge nên không thể chứng nhận đúng/sai theo chu kỳ từ tổng span; orphan không thể quy về một workspace khi thiếu trace cha.
+
+```powershell
+.venv\Scripts\python -m src.data_integrity --demo --output results/data_integrity.sample.json
+```
+
+Demo tạo và dọn database tạm riêng, không thay đổi database ứng dụng.
+
+Báo cáo Lịch sử tính trên dữ liệu nguồn còn lưu, không cập nhật thời gian thực và không phải sổ kế toán hoặc bản sao lưu. Span chưa có chi phí được đếm riêng; dữ liệu thay đổi hoặc bị TTL xóa sẽ phản ánh sau lần làm mới tiếp theo. Mốc hiển thị là thời điểm bắt đầu tổng hợp, không phải snapshot nhất quán tại một thời điểm.
+Khi có tối đa 4 ngày dữ liệu, biểu đồ dùng cột kèm giá trị để dễ so sánh; ngày không có dữ liệu không được nội suy.
+
+```powershell
+.venv\Scripts\python -m src.history_report --benchmark --output results/history_report.sample.json
+```
+
+Benchmark tạo database tạm cách ly, so sánh số liệu và thời gian đọc nguồn với materialized view; không sửa DB ứng dụng.
 
 Dùng thật với session live:
 
@@ -372,7 +402,7 @@ python -m src.opencode_collector --session <id>
 - **Đối chiếu cost:** cost OpenCode lưu vào `io.metadata.opencode_reported_cost`; chênh lệch chỉ đến từ bảng giá.
 - **NLI chấm nội dung thật** qua change streams như thường lệ.
 - **Semantics tokens:** OpenCode v2 báo `input` **không** gồm `cache.read` (khác convention OTel) → collector ghi `input_tokens = input + cache.read`: giữ đúng tổng token tính phí khi đối chiếu cost, vẫn thỏa bất biến `cache_read ≤ input_tokens`.
-- **Biến tùy chọn khi runtime** (ngoài 8 biến `.env`): `OPENCODE_BASE_URL` (mặc định `http://127.0.0.1:4096`), `OPENCODE_SERVER_USERNAME`/`OPENCODE_SERVER_PASSWORD` (HTTP basic auth khi mở server ra ngoài máy cục bộ).
+- **Biến tùy chọn khi runtime** (ngoài 8 biến lõi): `OPENCODE_BASE_URL` (mặc định `http://127.0.0.1:4096`), `OPENCODE_SERVER_USERNAME`/`OPENCODE_SERVER_PASSWORD` (HTTP basic auth khi mở server ra ngoài máy cục bộ).
 
 > OpenCode v2 đổi shape message (phẳng, không còn `{info, parts}`) + prefix `/api/*` — collector viết theo API v2.0.26 đã đối chiếu thật. Fallback luôn sẵn: simulator.
 

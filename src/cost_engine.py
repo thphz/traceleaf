@@ -23,7 +23,7 @@ from src import config
 CLIENT: MongoClient = MongoClient(config.MONGO_URI)
 DB = CLIENT[config.DB_NAME]
 
-# Don vi gia USD_PER_1M_TOKENS -> chia 1_000_000
+# Đơn vị giá USD_PER_1M_TOKENS -> chia 1_000_000
 PER_M = 1_000_000
 
 
@@ -62,7 +62,7 @@ def span_cost(usage: dict[str, Any], rates: dict[str, Any]) -> float:
     t_cache_write = _get_int(usage, "cache_write_tokens")
     t_reasoning = _get_int(usage, "reasoning_tokens")
 
-    # Bat bien kinh te §6: cache_read la tap con cua input
+    # Bất biến kinh tế §6: cache_read là tập con của input
     if t_cache_read > t_input:
         raise ValueError(f"cache_read ({t_cache_read}) > input_tokens ({t_input})")
 
@@ -78,8 +78,8 @@ def span_cost(usage: dict[str, Any], rates: dict[str, Any]) -> float:
     return round((c_in + c_out) / PER_M, 5)
 
 
-# Hau to kenh/router tren model ID cua session that (vd '-free', ':batch',
-# '-high') — strip de tra dung bang gia goc truoc khi bo tay.
+# Hậu tố kênh/router trên model ID của session thật (vd '-free', ':batch',
+# '-high') — bỏ hậu tố để tra đúng bảng giá gốc trước khi bỏ tay.
 MODEL_CHANNEL_SUFFIXES = (":free", ":batch", "-free", "-high", "-low", "-medium")
 
 
@@ -130,7 +130,7 @@ def _lookup_exact(model: str, at: datetime) -> dict | None:
             candidates.append(doc)
     if not candidates:
         return None
-    # Ban moi nhat = effective_from lon nhat (tie-break theo _id de tat dinh)
+    # Bản mới nhất = effective_from lớn nhất (chọn theo _id để tất định khi bằng nhau)
     candidates.sort(key=lambda d: (_ensure_aware(d.get("effective_from")), str(d.get("_id", ""))))
     return candidates[-1]
 
@@ -275,7 +275,7 @@ def process_all() -> dict[str, Any]:
             n += 1
         except ValueError as exc:
             print(f"[WARN] bo qua {s['_id']}: {exc}")
-    # Chot tong cho cac trace vua cham
+    # Chốt tổng cho các trace vừa chấm
     trace_ids = {s.get("trace_id") for s in DB.spans.find({"_id": {"$in": [p["_id"] for p in pending]}}, {"trace_id": 1})}
     for tid in trace_ids:
         if tid:

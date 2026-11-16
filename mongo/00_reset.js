@@ -1,5 +1,5 @@
-// 00_reset.js — Xoa sach database (P1).
-// Chay dau tien trong chuoi 00 -> 01 -> 03. Idempotent: chay N lan van OK.
+// 00_reset.js — Xóa sạch database (P1).
+// Chạy đầu tiên trong chuỗi 00 -> 01 -> 03. Idempotent: chạy N lần vẫn OK.
 (function () {
   const name = db.getName();
   db.dropDatabase();

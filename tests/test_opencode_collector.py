@@ -53,7 +53,7 @@ def _match(doc, filt):
                 if op == "$regex" and not str(val).startswith(operand.lstrip("^")):
                     return False
         elif isinstance(val, list):
-            # Mongo match phan tu trong array
+            # Mongo khớp phần tử trong array
             if cond not in val:
                 return False
         elif val != cond:
@@ -109,9 +109,9 @@ def test_usage_mapping_and_reported_cost(fakedb, apimock):
     trace_id = oc.collect("http://x", session["id"])[0]
     span = fakedb.spans.find_one({"_id": "oc_msg_12e233f64001N404zCkt8xJDB0"})
     assert span is not None
-    # tokens that: input 286 / output 372 / reasoning 90 / cache.read 166784
-    # OpenCode v2 input KHONG gom cache.read -> map input = 286 + 166784
-    # de giu tong token tinh phi that, van thoa cache_read <= input (§6)
+    # Token thật: input 286 / output 372 / reasoning 90 / cache.read 166784
+    # OpenCode v2 input KHÔNG gồm cache.read -> map input = 286 + 166784
+    # để giữ tổng token tính phí thật, vẫn thỏa cache_read <= input (§6)
     assert span["usage"] == {
         "input_tokens": 167070,
         "output_tokens": 372,
@@ -136,7 +136,7 @@ def test_tool_parent_and_error(fakedb, apimock):
     assert tool["status"]["code"] == "OK"  # fixture: state.status = completed
     parent = fakedb.spans.find_one({"_id": tool["parent_span_id"]})
     assert parent is not None and parent["span_kind"] == "LLM"
-    # has_error tren trace phai gan tu span ERROR (fixture nay khong loi -> False)
+    # has_error trên trace phải gắn từ span ERROR (fixture này không lỗi -> False)
     trace = fakedb.traces.find_one({"_id": trace_id})
     assert trace["has_error"] is False
 
@@ -176,13 +176,13 @@ def test_cursor_pagination(fakedb, monkeypatch):
 
     monkeypatch.setattr(oc, "_get_json", fake_get_json)
     trace_ids = oc.collect("http://x", session["id"])
-    # dung 2 lan goi, trang 2 co cursor=cur_page_2
+    # đúng 2 lần gọi, trang 2 có cursor=cur_page_2
     assert calls == [None, "cur_page_2"]
     n_llm = sum(1 for m in messages if m.get("type") == "assistant")
     n_tool = sum(1 for m in messages for p in (m.get("content") or []) if p.get("type") == "tool")
     assert fakedb.spans.count_documents({"trace_id": trace_ids[0]}) == n_llm + n_tool
     ids = [d["_id"] for d in fakedb.spans.docs.values()]
-    assert len(ids) == len(set(ids))  # khong trung _id
+    assert len(ids) == len(set(ids))  # không trùng _id
 
 
 def test_reingest_preserves_cost_and_completed_evaluations(fakedb, apimock):

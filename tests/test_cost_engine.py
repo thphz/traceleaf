@@ -40,7 +40,7 @@ def _dt(y, m, d, hh=0, mm=0):
     return datetime(y, m, d, hh, mm, tzinfo=timezone.utc)
 
 
-# --- Pure unit (khong can DB) ---
+# --- Unit test thuần túy (không cần DB) ---
 
 
 def test_c1_formula_q3():
@@ -73,7 +73,7 @@ def test_c5_rounds_to_5_decimals():
     assert cost_engine.span_cost(usage, RATES_Q3) == pytest.approx(0.00001, abs=1e-9)
 
 
-# --- Fixture DB that (skip neu khong co Mongo) ---
+# --- Fixture DB thật (bỏ qua nếu không có Mongo) ---
 
 
 @pytest.fixture(scope="session")
@@ -213,12 +213,12 @@ def test_c8_recompute_trace_matches_sum(clean_db):
     at = _dt(2026, 10, 6)
     tid, s1 = _mk_trace_span(db, "re1", at, {"input_tokens": 1000, "output_tokens": 200})
     _, s2 = _mk_trace_span(db, "re2", at, {"input_tokens": 500, "output_tokens": 100})
-    # Chuyen s2 ve cung trace de tong 2 span
+    # Chuyển s2 về cùng trace để tổng 2 span
     db.spans.update_one({"_id": s2}, {"$set": {"trace_id": tid}})
     db.traces.delete_one({"_id": f"{TRACE_PFX}re2"})
     cost_engine.apply_span(s1)
     cost_engine.apply_span(s2)
-    # Lam lech co y roi recompute phai keo ve dung tong
+    # Làm lệch có ý rồi recompute phải kéo về đúng tổng
     db.traces.update_one({"_id": tid}, {"$set": {"total_cost_usd": 999.0}})
     cost_engine.recompute_trace(tid)
     spans = list(db.spans.find({"trace_id": tid}))
@@ -408,6 +408,6 @@ def test_process_trace_skips_unpriced_spans_and_evaluates_breaker_once(clean_db,
     assert db.spans.find_one({"_id": s_unpriced})["cost_usd"] is None
     assert breaker_calls == [tid]
 
-    # Goi lai process_trace khi span da tinh phi khong nhan doi spend
+    # Gọi lại process_trace khi span đã tính phí không nhân đôi spend
     cost_engine.process_trace(tid)
     assert db.budgets.find_one({"workspace_id": TEST_WS})["current_spend_usd"] == pytest.approx(0.0045, abs=1e-6)

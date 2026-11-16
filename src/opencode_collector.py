@@ -39,11 +39,11 @@ import pymongo.database
 
 from src import config
 
-# Workspace rieng cho nguon that, tach khoi ws_banking cua simulator
+# Workspace riêng cho nguồn thật, tách khỏi ws_banking của simulator
 WORKSPACE_OPENCODE = "ws_opencode"
 TAGS = ["opencode", "production"]
 
-# Module-level singleton MongoClient & Database (giong simulator)
+# MongoClient và Database dùng chung ở cấp module (giống simulator)
 CLIENT: pymongo.MongoClient = pymongo.MongoClient(config.MONGO_URI)
 DB: pymongo.database.Database = CLIENT[config.DB_NAME]
 
@@ -71,7 +71,7 @@ def _get_json(base_url: str, path: str, params: dict[str, Any] | None = None) ->
     except urllib.error.HTTPError as exc:
         raise RuntimeError(f"GET {path} -> HTTP {exc.code}") from exc
     except urllib.error.URLError as exc:
-        # Server down/restart giua demo live — watch() phai song sot chu khong crash
+        # Server dừng/khởi động lại giữa demo live — watch() phải tiếp tục chạy thay vì lỗi
         raise RuntimeError(f"GET {path} -> loi ket noi: {exc.reason}") from exc
 
 
@@ -119,7 +119,7 @@ def _get_messages(base_url: str, session_id: str, limit: int = 200) -> list[dict
             break
         seen_cursors.add(nxt)
         cursor = nxt
-    # Sap xep theo time.created de user truoc assistant dung thu tu hoi thoai
+    # Sắp xếp theo time.created để user trước assistant đúng thứ tự hội thoại
     messages.sort(key=lambda m: m.get("time", {}).get("created", 0))
     return messages
 
@@ -156,7 +156,7 @@ def _map_usage(tokens: dict[str, Any]) -> dict[str, int]:
         "cache_write_tokens": _as_int(cache.get("write", 0)),
         "reasoning_tokens": _as_int(tokens.get("reasoning", 0)),
     }
-    # Bat bien kinh te §6: cache_read la tap con cua input
+    # Bất biến kinh tế §6: cache_read là tập con của input
     usage["cache_read_tokens"] = min(usage["cache_read_tokens"], usage["input_tokens"])
     return usage
 
@@ -194,7 +194,7 @@ def _build_llm_span(
         "start_time": start_time,
         "end_time": end_time,
         "duration_ms": int(duration_ms),
-        # API khong bao TTFT rieng
+        # API không báo TTFT riêng
         "latency_metrics": {"ttft_ms": 0, "total_ms": int(duration_ms)},
         "model_config": {
             "request_model": str(model.get("id", "unknown")),
@@ -214,7 +214,7 @@ def _build_llm_span(
                 "content": _text_of(content),
                 "tool_calls": tool_names,
             },
-            # Cost OpenCode tu tinh, P3/demo 10 doi chieu sau
+            # Cost OpenCode tự tính, P3/demo 10 đối chiếu sau
             "metadata": {
                 "opencode_reported_cost": message.get("cost"),
                 **({"project_id": project_id} if project_id else {}),
@@ -284,7 +284,7 @@ def _build_trace(
     for msg in messages:
         mtype = msg.get("type", "")
         if mtype == "user":
-            # user text rieng message: nho de gan vao span LLM ke tiep
+            # Nội dung user riêng của message: nhớ để gắn vào span LLM kế tiếp
             text = msg.get("text", "") or _text_of(msg.get("content", []) or [])
             if text:
                 last_user_text = text
@@ -394,7 +394,7 @@ def collect(base_url: str, session_id: str | None = None) -> list[str]:
         )
     DB.traces.replace_one({"_id": trace_id}, trace, upsert=True)
     if spans:
-        # Ghi hang loat theo quy uoc §10.2 — idempotent nho _id oc_*
+        # Ghi hàng loạt theo quy ước §10.2 — idempotent nhờ _id oc_*
         ops = [pymongo.ReplaceOne({"_id": s["_id"]}, s, upsert=True) for s in spans]
         DB.spans.bulk_write(ops, ordered=False)
     return [trace_id]

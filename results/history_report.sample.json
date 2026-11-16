@@ -1,0 +1,29 @@
+{
+  "seed": 42,
+  "mongodb_version": "8.3.11",
+  "scope": "all_spans",
+  "scales": [
+    {
+      "source_span_count": 1000,
+      "bucket_count": 5,
+      "build_ms": 86.62160000130825,
+      "raw_read_median_ms": 46.78559999956633,
+      "materialized_read_median_ms": 1.491699998950935,
+      "checks": {
+        "business_equal": true,
+        "cost_difference": 0.0
+      }
+    },
+    {
+      "source_span_count": 10000,
+      "bucket_count": 5,
+      "build_ms": 493.86560000129975,
+      "raw_read_median_ms": 459.90729999903124,
+      "materialized_read_median_ms": 1.2456999993446516,
+      "checks": {
+        "business_equal": true,
+        "cost_difference": 0.0
+      }
+    }
+  ]
+}

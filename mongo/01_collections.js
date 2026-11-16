@@ -1,11 +1,11 @@
-// 01_collections.js — Tao 4 collections + validator $jsonSchema (P1).
-// Spec: docs/ke-hoach-trien-khai-code.md §5.2 (ban strict). Khong tao alerts, khong tao index (index = P5).
-// Chay sau 00_reset.js, truoc 03_seed.js. Idempotent: co roi thi collMod lai validator.
+// 01_collections.js — Tạo 4 collections + validator $jsonSchema (P1).
+// Spec: docs/ke-hoach-trien-khai-code.md §5.2 (bản strict). Không tạo alerts, không tạo index (index = P5).
+// Chạy sau 00_reset.js, trước 03_seed.js. Idempotent: có rồi thì collMod lại validator.
 
 function ensureCollection(name, validator) {
   const exists = db.getCollectionNames().includes(name);
   if (!exists) {
-    // validationAction khai tuong minh (default MongoDB da la error)
+    // validationAction khai tường minh (mặc định MongoDB đã là error)
     db.createCollection(name, { validator: validator, validationLevel: "strict", validationAction: "error" });
     print(`[01] created '${name}' + validator strict.`);
   } else {
@@ -14,7 +14,7 @@ function ensureCollection(name, validator) {
   }
 }
 
-// --- spans: validator goc §5.2; "status.code" dot-notation khong hop le trong $jsonSchema -> nhung thanh object status.properties.code ---
+// --- spans: validator gốc §5.2; "status.code" dot-notation không hợp lệ trong $jsonSchema -> nhúng thành object status.properties.code ---
 const spansValidator = {
   $jsonSchema: {
     required: ["_id", "trace_id", "span_kind", "operation_name", "start_time", "status"],
@@ -29,7 +29,7 @@ const spansValidator = {
       provider: { bsonType: "string" },
       model_config: { bsonType: "object" },
       latency_metrics: { bsonType: "object" },
-      // usage KHONG required o top-level: RETRIEVER/TOOL/AGENT span khong co usage
+      // usage KHÔNG bắt buộc ở top-level: RETRIEVER/TOOL/AGENT span không có usage
       usage: {
         bsonType: "object",
         required: ["input_tokens", "output_tokens"],
@@ -41,7 +41,7 @@ const spansValidator = {
           reasoning_tokens: { bsonType: "int", minimum: 0 }
         }
       },
-      // Nhan int: mongosh parse 0 thanh int32 khi debug; production Python ghi float
+      // Nhận int: mongosh parse 0 thành int32 khi debug; production Python ghi float
       cost_usd: { bsonType: ["double", "int", "null"] },
       io: { bsonType: "object" },
       evaluations: { bsonType: "object" },
@@ -58,7 +58,7 @@ const spansValidator = {
   }
 };
 
-// --- traces: required theo §5.2; properties theo bang §4.1 Ke hoach chi tiet ---
+// --- traces: required theo §5.2; properties theo bảng §4.1 Kế hoạch chi tiết ---
 const tracesValidator = {
   $jsonSchema: {
     required: ["workspace_id", "start_time", "status", "total_cost_usd"],
@@ -92,7 +92,7 @@ const tracesValidator = {
   }
 };
 
-// --- model_pricing: required theo §5.2; rates 5 truong double ---
+// --- model_pricing: required theo §5.2; rates 5 trường double ---
 const pricingValidator = {
   $jsonSchema: {
     required: ["provider", "model_pattern", "effective_from", "rates"],
@@ -105,8 +105,8 @@ const pricingValidator = {
       rates: {
         bsonType: "object",
         required: ["uncached_input", "cache_read_input", "cache_write_input", "standard_output", "reasoning_output"],
-        // "number" = alias double/int/long/decimal: mongosh parse 3.00/12.00 thanh int32,
-        // giu seed nguyen van §5.3 ma van pass validator
+        // "number" = alias double/int/long/decimal: mongosh parse 3.00/12.00 thành int32,
+        // giữ seed nguyên văn §5.3 mà vẫn pass validator
         properties: {
           uncached_input: { bsonType: "number" },
           cache_read_input: { bsonType: "number" },
@@ -119,7 +119,7 @@ const pricingValidator = {
   }
 };
 
-// --- budgets: required theo §5.2; them alert_thresholds/cycle theo bang §4.1 ---
+// --- budgets: required theo §5.2; thêm alert_thresholds/cycle theo bảng §4.1 ---
 const budgetsValidator = {
   $jsonSchema: {
     required: ["workspace_id", "budget_limit_usd", "current_spend_usd"],

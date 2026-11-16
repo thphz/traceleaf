@@ -7,13 +7,13 @@
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500;600&family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap" rel="stylesheet">
-  <link rel="stylesheet" href="/static/dashboard.css?v=8">
+  <link rel="stylesheet" href="/static/dashboard.css?v=10">
   <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.7/dist/chart.umd.min.js"></script>
   <script src="https://unpkg.com/lucide@latest"></script>
 </head>
 <body>
 <div class="app-layout">
-  <!-- Sidebar Navigation -->
+  <!-- Điều hướng thanh bên -->
   <aside class="sidebar">
     <div class="brand">
       <div class="brand-icon">🍃</div>
@@ -27,6 +27,11 @@
       <button data-page="overview" class="active" title="Tổng quan hệ thống">
         <i data-lucide="layout-dashboard" class="nav-icon"></i>
         <span>Tổng quan</span>
+      </button>
+
+      <button data-page="history" title="Lịch sử chi phí và chất lượng">
+        <i data-lucide="history" class="nav-icon"></i>
+        <span>Lịch sử</span>
       </button>
 
       <button data-page="traces" title="Truy vết Traces & Spans">
@@ -56,6 +61,11 @@
         <span>Tối ưu NoSQL</span>
       </button>
 
+      <button data-page="integrity" title="Kiểm tra tính toàn vẹn và đối soát dữ liệu">
+        <i data-lucide="shield-check" class="nav-icon"></i>
+        <span>Toàn vẹn</span>
+      </button>
+
       <button data-page="live" title="Phiên tương tác trực tiếp OpenCode">
         <i data-lucide="radio" class="nav-icon"></i>
         <span>Trực tiếp</span>
@@ -75,9 +85,9 @@
     </div>
   </aside>
 
-  <!-- Main View Area -->
+  <!-- Khu vực nội dung chính -->
   <div class="main-wrapper">
-    <!-- Top Global Header -->
+    <!-- Đầu trang chung -->
     <header class="top-header">
       <div class="header-left">
         <div class="breadcrumb" id="breadcrumb">
@@ -103,7 +113,7 @@
     </header>
 
     <main class="content-container">
-      <!-- 1. OVERVIEW PAGE -->
+      <!-- 1. TRANG TỔNG QUAN -->
       <section class="page active" id="page-overview">
         <div class="page-title-bar">
           <div>
@@ -118,12 +128,12 @@
           </div>
         </div>
 
-        <!-- KPI Metric Cards Grid -->
+        <!-- Lưới thẻ chỉ số KPI -->
         <div class="kpi-grid" id="kpis">
-          <!-- Populated by JS -->
+          <!-- Nội dung do JS điền -->
         </div>
 
-        <!-- Analytics Charts Row (Chart.js with fallback) -->
+        <!-- Hàng biểu đồ phân tích (Chart.js với nội dung dự phòng) -->
         <div class="charts-grid">
           <div class="card chart-card">
             <div class="card-header">
@@ -186,7 +196,7 @@
           </div>
         </div>
 
-        <!-- 2 Columns: Multi-Workspace Budget & System Health -->
+        <!-- Hai cột: ngân sách nhiều workspace và sức khỏe hệ thống -->
         <div class="two-col-grid mb-4">
           <div class="card">
             <div class="card-header">
@@ -213,7 +223,7 @@
           </div>
         </div>
 
-        <!-- Model Aggregate Report Table -->
+        <!-- Bảng báo cáo tổng hợp theo model -->
         <div class="card mb-4">
           <div class="card-header">
             <div class="card-title-group">
@@ -226,7 +236,7 @@
           </div>
         </div>
 
-        <!-- 2 Columns: Top Traces & Alerts -->
+        <!-- Hai cột: trace nổi bật và cảnh báo -->
         <div class="two-col-grid">
           <div class="card">
             <div class="card-header">
@@ -254,7 +264,66 @@
         </div>
       </section>
 
-      <!-- 2. TRACES PAGE -->
+      <section class="page" id="page-history">
+        <div class="page-title-bar">
+          <div>
+            <h1 class="page-title">Lịch sử chi phí &amp; chất lượng</h1>
+            <p class="page-desc">Tổng hợp toàn bộ span theo ngày UTC. Chi phí là phần đã tính; không cập nhật theo thời gian thực.</p>
+            <p class="page-desc" id="historyNote"></p>
+          </div>
+          <div class="page-actions"><button class="btn btn-outline btn-sm" id="historyRefresh" type="button">Làm mới báo cáo</button></div>
+        </div>
+        <form class="filter-panel card" id="historyFilterForm">
+          <div class="filter-row">
+            <div class="filter-group"><label for="historyFrom">Từ ngày (UTC)</label><input class="input" id="historyFrom" type="date"></div>
+            <div class="filter-group"><label for="historyTo">Đến ngày (bao gồm, UTC)</label><input class="input" id="historyTo" type="date"></div>
+            <div class="filter-group"><label for="historyWorkspace">Workspace</label><select class="select" id="historyWorkspace"><option value="">Tất cả</option></select></div>
+            <div class="filter-group"><label for="historyKind">Loại span</label><select class="select" id="historyKind"><option value="">Tất cả</option></select></div>
+            <div class="filter-group"><label for="historyProvider">Provider</label><select class="select" id="historyProvider"><option value="">Tất cả</option></select></div>
+            <div class="filter-group"><label for="historyModel">Model</label><select class="select" id="historyModel"><option value="">Tất cả</option></select></div>
+            <div class="filter-group filter-actions"><button class="btn btn-primary" id="historyApply" type="submit">Áp dụng</button><button class="btn btn-outline" id="historyReset" type="button">Đặt lại</button></div>
+          </div>
+        </form>
+        <div id="historyError" role="alert" hidden></div>
+        <div id="historyEmpty" class="loading-state">Đang tải báo cáo…</div>
+        <div id="historyContent" hidden>
+          <div class="kpi-grid" id="historyKpis"></div>
+          <div class="charts-grid" id="historyCharts">
+            <div class="card chart-card"><div class="card-header"><h3 class="card-title">Chi phí đã tính theo ngày (USD)</h3></div><div class="chart-body"><canvas id="historyCostChart"></canvas></div></div>
+            <div class="card chart-card"><div class="card-header"><h3 class="card-title">Cache hit theo ngày</h3></div><div class="chart-body"><canvas id="historyCacheChart"></canvas></div></div>
+          </div>
+          <div class="card table-responsive mb-4" id="historyDailyFallback" hidden></div>
+          <div class="card mb-4"><div class="card-header"><h3 class="card-title">Chi tiết theo dimension</h3></div><div class="table-responsive" id="historyBreakdown"></div></div>
+          <div class="card"><div class="card-header"><div class="card-title-group"><h3 class="card-title">Chất lượng theo evaluator</h3><span class="card-subtitle">Tỷ lệ gắn cờ không phải tỷ lệ ảo giác đã được xác nhận; kết quả được tách theo evaluator.</span></div></div><div class="table-responsive" id="historyQuality"></div></div>
+        </div>
+      </section>
+
+      <section class="page" id="page-integrity">
+        <div class="page-title-bar">
+          <div>
+            <h1 class="page-title">Trung tâm kiểm tra &amp; đối soát dữ liệu</h1>
+            <p class="page-desc">Chỉ đọc dữ liệu còn lưu tại một snapshot. Chênh lệch không tự chứng minh nguyên nhân hoặc sai số dư ngân sách.</p>
+          </div>
+          <div class="page-actions"><button class="btn btn-outline btn-sm" id="integrityExport" type="button" disabled>Xuất JSON kết quả</button></div>
+        </div>
+        <form class="filter-panel card" id="integrityForm">
+          <div class="filter-row">
+            <div class="filter-group"><label for="integrityWorkspace">Workspace (để trống = tất cả)</label><input class="input" id="integrityWorkspace" type="text"></div>
+            <div class="filter-group filter-actions"><button class="btn btn-primary" id="integrityRun" type="submit">Kiểm tra dữ liệu</button></div>
+          </div>
+        </form>
+        <div id="integrityError" role="alert" hidden></div>
+        <div id="integrityLoading" class="loading-state" role="status" hidden>Đang kiểm tra dữ liệu…</div>
+        <div id="integrityEmpty" class="empty-state">Chưa kiểm tra. Nhấn Kiểm tra dữ liệu.</div>
+        <div id="integrityContent" hidden>
+          <div class="card mb-4" id="integrityMeta"></div>
+          <div class="kpi-grid" id="integrityKpis"></div>
+          <div class="card mb-4"><div class="card-header"><h3 class="card-title">Các nhóm kiểm tra</h3></div><div class="table-responsive" id="integrityChecks"></div></div>
+          <div id="integrityDetails"></div>
+        </div>
+      </section>
+
+      <!-- 2. TRANG TRACE -->
       <section class="page" id="page-traces">
         <div class="page-title-bar">
           <div>
@@ -263,7 +332,7 @@
           </div>
         </div>
 
-        <!-- Search & Filter Toolbar -->
+        <!-- Thanh tìm kiếm và bộ lọc -->
         <div class="filter-panel card">
           <div class="filter-row">
             <div class="filter-group">
@@ -295,7 +364,7 @@
           </div>
         </div>
 
-        <!-- Traces List Table -->
+        <!-- Bảng danh sách trace -->
         <div class="card mt-4">
           <div class="card-header">
             <h3 class="card-title">Danh sách Traces</h3>
@@ -307,7 +376,7 @@
         </div>
       </section>
 
-      <!-- 3. HALLUCINATIONS PAGE -->
+      <!-- 3. TRANG ẢO GIÁC -->
       <section class="page" id="page-hal">
         <div class="page-title-bar">
           <div>
@@ -331,7 +400,7 @@
         </div>
       </section>
 
-      <!-- 4. BUDGET PAGE -->
+      <!-- 4. TRANG NGÂN SÁCH -->
       <section class="page" id="page-budget">
         <div class="page-title-bar">
           <div>
@@ -355,7 +424,7 @@
         </div>
       </section>
 
-      <!-- 5. PRICING & SIMULATOR PAGE -->
+      <!-- 5. TRANG BẢNG GIÁ VÀ MÔ PHỎNG -->
       <section class="page" id="page-pricing">
         <div class="page-title-bar">
           <div>
@@ -374,7 +443,7 @@
           </div>
         </div>
 
-        <!-- Interactive Calculator Card -->
+        <!-- Thẻ máy tính tương tác -->
         <div class="card">
           <div class="card-header">
             <h3 class="card-title">Máy tính Mô phỏng Chi phí Tương tác (Interactive Cost Playground)</h3>
@@ -386,7 +455,7 @@
                 <div class="form-group">
                   <label for="calcModelSelect">Chọn Quy tắc Giá (Rate Card)</label>
                   <select id="calcModelSelect" class="select">
-                    <!-- Populated by JS -->
+                    <!-- Nội dung do JS điền -->
                   </select>
                 </div>
                 <div class="form-group">
@@ -407,14 +476,14 @@
               </div>
 
               <div class="calc-results" id="calcBox">
-                <!-- Populated by JS -->
+                <!-- Nội dung do JS điền -->
               </div>
             </div>
           </div>
         </div>
       </section>
 
-      <!-- 6. LIVE OPENCODE SESSIONS PAGE -->
+      <!-- 6. TRANG PHIÊN OPENCODE TRỰC TIẾP -->
       <section class="page" id="page-live">
         <div class="page-title-bar">
           <div>
@@ -423,12 +492,12 @@
           </div>
         </div>
 
-        <!-- Server Status Card -->
+        <!-- Thẻ trạng thái máy chủ -->
         <div class="card mb-4" id="ocStatus">
           <div class="loading-state">Đang kiểm tra kết nối máy chủ OpenCode…</div>
         </div>
 
-        <!-- Active Sessions Section -->
+        <!-- Khu vực phiên đang hoạt động -->
         <div class="card mb-4">
           <div class="card-header">
             <div class="card-title-group">
@@ -451,7 +520,7 @@
           </div>
         </div>
 
-        <!-- Ingestion Metrics & Result Card -->
+        <!-- Thẻ chỉ số thu thập và kết quả -->
         <div class="card">
           <div class="card-header">
             <h3 class="card-title">Kết quả Phân tích &amp; Đối chiếu Chi phí</h3>
@@ -463,7 +532,7 @@
         </div>
       </section>
 
-      <!-- 7. NOSQL & MONGODB OPTIMIZATION PAGE -->
+      <!-- 7. TRANG TỐI ƯU NOSQL VÀ MONGODB -->
       <section class="page" id="page-nosql">
         <div class="page-title-bar">
           <div>
@@ -478,12 +547,12 @@
           </div>
         </div>
 
-        <!-- Row 1: DB & WiredTiger Storage Metric Cards -->
+        <!-- Hàng 1: thẻ chỉ số lưu trữ DB và WiredTiger -->
         <div class="kpi-grid" id="nosqlDbCards">
-          <!-- Populated by JS: Data size, storage size, compression ratio, index count -->
+          <!-- JS điền: kích thước dữ liệu, lưu trữ, tỷ lệ nén và số chỉ mục -->
         </div>
 
-        <!-- Row 2: Index RAM Footprint & Partial Index Efficiency -->
+        <!-- Hàng 2: dung lượng RAM chỉ mục và hiệu quả partial index -->
         <div class="card mb-4">
           <div class="card-header">
             <div class="card-title-group">
@@ -496,7 +565,7 @@
           </div>
         </div>
 
-        <!-- Row 3: Live Explain Plan Visualizer (COLLSCAN vs IXSCAN) -->
+        <!-- Hàng 3: trực quan hóa explain plan trực tiếp (COLLSCAN so với IXSCAN) -->
         <div class="card mb-4">
           <div class="card-header">
             <div class="card-title-group">
@@ -522,9 +591,9 @@
           </div>
         </div>
 
-        <!-- Row 4: Two Columns: $jsonSchema Validation Sandbox & CDC Monitor -->
+        <!-- Hàng 4: hai cột kiểm thử $jsonSchema và giám sát CDC -->
         <div class="two-col-grid">
-          <!-- Column 1: $jsonSchema Strict Validation Sandbox -->
+          <!-- Cột 1: kiểm thử xác thực nghiêm ngặt $jsonSchema -->
           <div class="card">
             <div class="card-header">
               <div class="card-title-group">
@@ -551,12 +620,12 @@
                 Kiểm thử với MongoDB Validator
               </button>
               <div id="schemaValidationResult">
-                <!-- Validation response card -->
+                <!-- Thẻ kết quả xác thực -->
               </div>
             </div>
           </div>
 
-          <!-- Column 2: Oplog Change Streams & CDC Realtime Metrics -->
+          <!-- Cột 2: chỉ số Oplog, Change Streams và CDC thời gian thực -->
           <div class="card">
             <div class="card-header">
               <div class="card-title-group">
@@ -574,10 +643,10 @@
   </div>
 </div>
 
-<!-- Trace Waterfall & Split Inspector Modal / View (Displayed when trace is active) -->
+<!-- Hộp thoại hoặc khung Waterfall và chi tiết trace (hiện khi trace đang mở) -->
 <div class="waterfall-overlay" id="waterfallOverlay" style="display:none;">
   <div class="waterfall-container">
-    <!-- Waterfall Top Header -->
+    <!-- Đầu khung Waterfall -->
     <div class="waterfall-header">
       <div class="waterfall-title-group">
         <div class="waterfall-badge-row">
@@ -601,9 +670,9 @@
       </div>
     </div>
 
-    <!-- Waterfall Split Body -->
+    <!-- Phần thân Waterfall chia cột -->
     <div class="waterfall-split-body">
-      <!-- Left: Gantt Waterfall Chart -->
+      <!-- Bên trái: biểu đồ Gantt Waterfall -->
       <div class="waterfall-left-pane">
         <div class="pane-header">
           <div style="display:flex; align-items:center; gap:10px;">
@@ -615,19 +684,19 @@
           </div>
           <span class="pane-hint">Nhấn vào span để mở thanh thông tin bên phải</span>
         </div>
-        <!-- Timeline ruler -->
+        <!-- Thước thời gian -->
         <div class="waterfall-ruler" id="wfRuler">
           <span>0ms</span>
           <span id="wfRulerMid">-</span>
           <span id="wfRulerEnd">-</span>
         </div>
-        <!-- Waterfall Spans List -->
+        <!-- Danh sách span Waterfall -->
         <div class="waterfall-tree" id="wfTree">
-          <!-- Spans rendered via JS -->
+          <!-- Span do JS hiển thị -->
         </div>
       </div>
 
-      <!-- Right: Split Inspector with Tabs -->
+      <!-- Bên phải: bảng chi tiết có tab -->
       <div class="waterfall-right-pane" id="wfInspector">
         <div class="inspector-tabs" id="inspectorTabs">
           <button class="tab-btn active" data-tab="io">Nội dung I/O</button>
@@ -646,7 +715,7 @@
   </div>
 </div>
 
-<!-- Slide-out Drawer for fallback inspector -->
+<!-- Ngăn trượt dự phòng để xem chi tiết -->
 <div class="drawer" id="drawer">
   <div class="drawer-header">
     <h3 class="drawer-title" id="drawerTitle">Chi tiết</h3>
@@ -655,7 +724,7 @@
   <div class="drawer-body" id="drawerBody"></div>
 </div>
 
-<!-- Modal Dialog (Replaces native confirm/alert) -->
+<!-- Hộp thoại (thay thế confirm/alert mặc định) -->
 <div class="modal-overlay" id="confirmModal" style="display:none;">
   <div class="modal-card">
     <div class="modal-header">
@@ -672,9 +741,9 @@
   </div>
 </div>
 
-<!-- Toast Notifications Container -->
+<!-- Khung thông báo -->
 <div class="toast-container" id="toastBox"></div>
 
-<script src="/static/dashboard.js?v=8"></script>
+<script src="/static/dashboard.js?v=11"></script>
 </body>
 </html>

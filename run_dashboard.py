@@ -156,6 +156,8 @@ def main() -> None:
     ap.add_argument("--external-serve", action="store_true",
                     help="Khong tu mo serve; chi dung password env da co")
     args = ap.parse_args()
+    if args.host.lower() not in {"localhost", "127.0.0.1", "::1"}:
+        ap.error("dashboard chi ho tro host loopback: localhost, 127.0.0.1, ::1")
 
     base_url = os.getenv("OPENCODE_BASE_URL", "http://127.0.0.1:4096")
     serve_port = int(base_url.rsplit(":", 1)[-1]) if ":" in base_url else 4096
@@ -182,7 +184,7 @@ def main() -> None:
     elif args.external_serve:
         print("[1/3] --external-serve: thieu OPENCODE_SERVER_PASSWORD va server chua chay")
     elif not _port_free(serve_port):
-        # Serve cua ban/TUI dang chiem port mac dinh → tu tim port trong de khong tranh
+        # Serve của bạn/TUI đang chiếm port mặc định → tự tìm port trống để không tranh
         for cand in range(serve_port + 1, serve_port + 20):
             if _port_free(cand):
                 base_url = f"http://127.0.0.1:{cand}"

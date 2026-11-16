@@ -22,7 +22,7 @@ import os
 import shutil
 import subprocess
 import sys
-# Reconfigure stdout/stderr sang UTF-8 de tranh loi charmap encoding tren Windows console (cp1252)
+# Cấu hình stdout/stderr sang UTF-8 để tránh lỗi charmap encoding trên Windows console (cp1252)
 if hasattr(sys.stdout, "reconfigure"):
     sys.stdout.reconfigure(encoding="utf-8", errors="replace")
 if hasattr(sys.stderr, "reconfigure"):
@@ -71,11 +71,11 @@ def step_1_init() -> dict[str, Any]:
             subprocess.run(cmd, check=True)
     else:
         print("[step 1] Khong tim thay mongosh tren he thong. Chay fallback truc tiep qua pymongo...")
-        # 1. Reset database
+        # 1. Đặt lại cơ sở dữ liệu
         CLIENT.drop_database(config.DB_NAME)
         print(f"[step 1] Da drop database '{config.DB_NAME}'.")
 
-        # 2. Collections + strict validator
+        # 2. Tạo collection và validator nghiêm ngặt
         spans_validator = {
             "$jsonSchema": {
                 "required": ["_id", "trace_id", "span_kind", "operation_name", "start_time", "status"],
@@ -199,7 +199,7 @@ def step_1_init() -> dict[str, Any]:
             DB.create_collection(name, validator=val, validationLevel="strict", validationAction="error")
             print(f"[step 1] Tao collection '{name}' kem strict validator.")
 
-        # 3. Seed data
+        # 3. Tạo dữ liệu ban đầu
         # Bảng giá: 2 kỳ gpt-4o + 1 kỳ glm-5.3-flash
         DB.model_pricing.insert_many([
             {
@@ -247,8 +247,8 @@ def step_1_init() -> dict[str, Any]:
                     "reasoning_output": 0.50,
                 },
             },
-            # Seed OR 15/10/2026: gia kenh OpenRouter (mirror mongo/03_seed.js,
-            # truong thieu gia dinh: cache_write = uncached, reasoning = output)
+            # Seed OR 15/10/2026: giá kênh OpenRouter (đồng bộ mongo/03_seed.js,
+            # trường thiếu giả định: cache_write = uncached, reasoning = output)
             {
                 "_id": "price_or_deepseek_v41flash_202610",
                 "provider": "openrouter",
@@ -440,14 +440,14 @@ def step_2_simulate(num_traces: int = 200, seed: int = config.RANDOM_SEED) -> di
     print(f"BUOC 2: KHOI DONG WORKER & SINH {num_traces} TRACES MO PHONG (P2 + P4b)")
     print("=" * 70)
 
-    # Khoi dong eval_worker trong background thread
+    # Khởi động eval_worker trong background thread
     worker_stop_event = threading.Event()
 
     def _worker_bg():
         try:
             eval_worker.run(poll=True, seed=seed)
         except Exception as e:
-            # print neu loi
+            # In nếu lỗi
             pass
 
     t = threading.Thread(target=_worker_bg, daemon=True)
@@ -491,7 +491,7 @@ def step_3_cost_engine() -> dict[str, Any]:
     summary = cost_engine.process_all()
     print(f"[step 3] Da xu ly {summary.get('processed')} spans.")
 
-    # Lay top 5 trace dat nhat
+    # Lấy top 5 trace đắt nhất
     top_traces = list(
         DB.traces.find({}, {"_id": 1, "workspace_id": 1, "total_cost_usd": 1, "duration_ms": 1, "tags": 1})
         .sort("total_cost_usd", -1)
@@ -502,7 +502,7 @@ def step_3_cost_engine() -> dict[str, Any]:
     for idx, tr in enumerate(top_traces, 1):
         print(f"  {idx}. Trace {tr['_id']} | Workspace: {tr.get('workspace_id')} | Cost: {tr.get('total_cost_usd'):.5f} USD | Duration: {tr.get('duration_ms')}ms | Tags: {tr.get('tags')}")
 
-    # Kiem tra bat bien invariant: SUM(spans) == trace.total_cost_usd
+    # Kiểm tra bất biến: SUM(spans) == trace.total_cost_usd
     invariant_passed = True
     mismatches = 0
     all_traces = list(DB.traces.find({}, {"_id": 1, "total_cost_usd": 1}))
@@ -547,7 +547,7 @@ def step_4_budget_alerts() -> dict[str, Any]:
     print(f"[step 4] Timeline alerts ({len(alerts)} su kien):")
     for a in alerts:
         print(f"  - [{a.get('level')}] ratio={a.get('ratio'):.2f} spend={a.get('spend_usd')} USD: {a.get('message')}")
-    # Kiem tra tinh khong lap: moi level chi ban 1 lan
+    # Kiểm tra tính không lặp: mỗi level chỉ bắn 1 lần
     levels = [a.get("level") for a in alerts]
     no_duplicates = len(levels) == len(set(levels))
     print(f"[step 4] Bang chung khong lap (unique alerts): {'PASS' if no_duplicates else 'FAIL'}")
@@ -613,7 +613,7 @@ def step_6_eval_worker() -> dict[str, Any]:
     print("BUOC 6: HOAN TAT DANH GIA AO GIAC BAT DONG BO (P4b)")
     print("=" * 70)
 
-    # Cho worker background hoan tat hoac quet not
+    # Chờ worker background hoàn tất hoặc quét nốt
     for _ in range(10):
         eval_worker.poll_once()
         uncompleted = DB.spans.count_documents({"evaluations.status": {"$ne": "completed"}})
@@ -715,7 +715,7 @@ def step_8_index_benchmark() -> dict[str, Any]:
     print("BUOC 8: BENCHMARK CHI MUC - EXPLAIN BEFORE & AFTER (P5)")
     print("=" * 70)
 
-    # 1. Drop 5 chi muc cu neu co de do explain before
+    # 1. Xóa 5 chỉ mục cũ nếu có để đo explain before
     for idx in list(DB.traces.list_indexes()):
         if idx["name"] != "_id_":
             DB.traces.drop_index(idx["name"])
@@ -729,7 +729,7 @@ def step_8_index_benchmark() -> dict[str, Any]:
     exp1_before = DB.traces.find(q1_filter).sort("start_time", -1).explain()["executionStats"]
     exp2_before = DB.spans.find(q2_filter).sort("start_time", -1).explain()["executionStats"]
 
-    # 2. Tao lai 5 chi muc theo 02_indexes.js
+    # 2. Tạo lại 5 chỉ mục theo 02_indexes.js
     DB.traces.create_index([("workspace_id", 1), ("start_time", -1)], name="idx_traces_workspace_start_desc")
     DB.spans.create_index([("trace_id", 1), ("start_time", 1)], name="idx_spans_trace_start_asc")
     DB.spans.create_index(
@@ -749,7 +749,7 @@ def step_8_index_benchmark() -> dict[str, Any]:
         partialFilterExpression={"tags": "staging"},
     )
 
-    # 3. Do explain after
+    # 3. Đo explain after
     exp1_after = DB.traces.find(q1_filter).sort("start_time", -1).explain()["executionStats"]
     exp2_after = DB.spans.find(q2_filter).sort("start_time", -1).explain()["executionStats"]
 
@@ -806,7 +806,7 @@ def step_9_checklist() -> bool:
     total_spans = DB.spans.count_documents({})
     checks.append(("P2: Simulator sinh du 200 traces (spans ~600-900)", total_traces >= 200 and 600 <= total_spans <= 1000, f"traces={total_traces}, spans={total_spans}"))
 
-    # 3. P2: agent_loop dung 50 OK va 10 CIRCUIT_OPEN
+    # 3. P2: agent_loop đúng 50 OK và 10 CIRCUIT_OPEN
     agent_loop_tr = DB.traces.find_one({"tags": "agent_loop"})
     loop_id = agent_loop_tr["_id"] if agent_loop_tr else None
     loop_ok = DB.spans.count_documents({"trace_id": loop_id, "status.code": "OK"}) if loop_id else 0
@@ -814,7 +814,7 @@ def step_9_checklist() -> bool:
     loop_total = DB.spans.count_documents({"trace_id": loop_id}) if loop_id else 0
     checks.append(("P2: Agent loop 50 OK + 10 CIRCUIT_OPEN", loop_total == 60 and loop_ok == 50 and loop_open == 10, f"total={loop_total}, OK={loop_ok}, open={loop_open}"))
 
-    # 4. P3: Case C1 dat 0.00753 USD
+    # 4. P3: Case C1 đạt 0.00753 USD
     rates_q3_doc = cost_engine.lookup_pricing("gpt-4o-2024-08-06", datetime(2026, 10, 5, tzinfo=timezone.utc))
     rates_q3 = rates_q3_doc["rates"] if rates_q3_doc and "rates" in rates_q3_doc else {}
     c1_val = cost_engine.span_cost({"input_tokens": 2100, "cache_read_tokens": 1536, "output_tokens": 420, "cache_write_tokens": 0, "reasoning_tokens": 0}, rates_q3)
@@ -865,11 +865,11 @@ def step_9_checklist() -> bool:
         DB.alerts.delete_many({"workspace_id": threshold_workspace})
         DB.budgets.delete_many({"workspace_id": threshold_workspace})
     checks.append(("P4a: Thu 3 nguong 50/80/100 khong lap", threshold_ok, f"levels={sorted(threshold_levels)}"))
-    # 7. P4a: Circuit breaker ngat o ca agent_loop
+    # 7. P4a: Circuit breaker ngắt ở ca agent_loop
     cb_spans_count = DB.spans.count_documents({"status.code": "CIRCUIT_OPEN"})
     checks.append(("P4a: Circuit breaker ngat agent loop (spans CIRCUIT_OPEN > 0)", cb_spans_count == 10, f"circuit_open_spans={cb_spans_count}/10"))
 
-    # 8. P4b: Worker completed 100% spans + bat co has_hallucination
+    # 8. P4b: Worker completed 100% spans + bật cờ has_hallucination
     pending_count = DB.spans.count_documents({"evaluations.status": {"$in": ["pending", "processing"]}})
     hal_traces_count = DB.traces.count_documents({"has_hallucination": True})
     checks.append(("P4b: Worker het pending/processing, bat co hallucination", pending_count == 0 and hal_traces_count >= 5, f"unfinished={pending_count}, hal_traces={hal_traces_count}"))
@@ -903,7 +903,7 @@ def step_9_checklist() -> bool:
         print(f"[checklist] $percentile that bai: {exc}")
     checks.append(("P5: 5 chi muc dung cau hinh + $percentile", len(valid_indexes) == 5 and percentile_ok, f"indexes={len(valid_indexes)}/5, percentile={percentile_ok}"))
 
-    # 10. Ve sinh database: khong ton dong workspace test
+    # 10. Vệ sinh database: không tồn đọng workspace test
     test_traces_junk = DB.traces.count_documents({"workspace_id": {"$regex": "^ws_test_"}})
     checks.append(("He thong: Khong ton dong workspace test rac (0 leftovers)", test_traces_junk == 0, f"test_junk={test_traces_junk}"))
 
@@ -970,7 +970,7 @@ def step_10_live_collector() -> dict[str, Any]:
             upsert=True,
         )
 
-        # Tinh phi that va cham worker toan bo span cho trace vua ingest truoc khi bao cao
+        # Tính phí thật và chấm worker toàn bộ span cho trace vừa ingest trước khi báo cáo
         cost_engine.process_trace(trace_ids[0])
         eval_worker.poll_once(batch_filter=trace_ids[0])
         trace_doc = DB.traces.find_one({"_id": trace_ids[0]})
@@ -983,7 +983,7 @@ def step_10_live_collector() -> dict[str, Any]:
 
 def main() -> None:
     """Entrypoint CLI cho orchestrator demo."""
-    # Dam bao console luon nhan UTF-8 khi khoi dong main
+    # Đảm bảo console luôn nhận UTF-8 khi khởi động main
     if hasattr(sys.stdout, "reconfigure"):
         sys.stdout.reconfigure(encoding="utf-8", errors="replace")
     if hasattr(sys.stderr, "reconfigure"):

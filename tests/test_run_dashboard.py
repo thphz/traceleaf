@@ -1,9 +1,22 @@
 import io
+import sys
+
+import pytest
 import threading
 from types import SimpleNamespace
 from unittest.mock import Mock
 
 import run_dashboard as launcher
+
+
+def test_launcher_rejects_non_loopback_before_starting_services(monkeypatch):
+    monkeypatch.setattr(sys, 'argv', ['run_dashboard.py', '--host', '0.0.0.0'])
+    probe = Mock()
+    monkeypatch.setattr(launcher, 'probe', probe)
+    with pytest.raises(SystemExit) as exc:
+        launcher.main()
+    assert exc.value.code == 2
+    probe.assert_not_called()
 
 
 def test_silent_server_does_not_block_startup_timeout(monkeypatch, tmp_path):

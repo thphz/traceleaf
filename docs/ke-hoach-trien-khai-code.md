@@ -16,7 +16,7 @@
 1. **Chạy lại từ đầu không lỗi:** bất kỳ lúc nào, chuỗi `reset → init → seed → simulate → demo` phải cho ra kết quả như nhau (seed random cố định `RANDOM_SEED=42`). Riêng luồng dữ liệu **thật** từ OpenCode không deterministic — demo tĩnh dùng simulator, demo live dùng collector (mục 5.10).
 2. **Mọi số liệu trong báo cáo tái tạo được bằng script** — không có con số "điền tay"; kết quả chạy xuất vào thư mục `results/`.
 3. **Idempotent:** script init/seed xóa rồi tạo (drop → create → insert), chạy 2 lần không nhân đôi dữ liệu.
-4. **Tách lớp:** simulator (sinh dữ liệu) / cost_engine (tính tiền) / budget_alert (cảnh báo) / eval_worker (chấm điểm) là module độc lập giao tiếp qua MongoDB, không import chéo — đúng tinh thần kiến trúc hướng sự kiện của đồ án.
+4. **Tách lớp:** simulator (sinh dữ liệu) / cost_engine (tính tiền) / budget_alert (cảnh báo) / eval_worker (chấm điểm) giao tiếp qua MongoDB; ngoại lệ `cost_engine` import `budget_alert` để ghi span, trace, budget và alerts trong cùng transaction.
 5. **Config tập trung** ở `.env` + `config.py`; không hardcode URI/tên DB trong module.
 6. **Mỗi phase có nghiệm thu bằng lệnh** (mục 4) — xong phase mới sang phase sau.
 
@@ -66,7 +66,7 @@ opencode serve                    # server REST mặc định 127.0.0.1:4096
 
 - **API v2 (đã đối chiếu thật trên v2.0.26):** mọi endpoint có prefix `/api/*` — `GET /api/session` (danh sách session), `GET /api/session/:id/message` → `{data: [message], cursor: {next, previous}}` (phân trang theo `cursor.next`). Message **phẳng**: `tokens/cost/time/model{id, providerID}` nằm trực tiếp trên message, không còn bọc `{info, parts}`; tool-call nằm trong `content[]` của assistant (`{type: tool, id: call_*, name, state{status, input, output, error}}`). Bản `/doc` (OpenAPI) của v1 đã không còn — kiểm tra server sống bằng `GET /api/session`.
 - Message assistant mang thông tin model/provider, tokens (gồm `cache{read, write}`) và cost do OpenCode tự tính; tool part mang tên tool + state input/output.
-- Có thể bảo vệ server bằng `OPENCODE_SERVER_PASSWORD` (HTTP basic auth) nếu mở ra ngoài máy cục bộ. `OPENCODE_BASE_URL` (mặc định `http://127.0.0.1:4096`) là biến tùy chọn khi runtime, không thuộc 8 biến `.env` của đồ án.
+- Có thể bảo vệ server bằng `OPENCODE_SERVER_PASSWORD` (HTTP basic auth) nếu mở ra ngoài máy cục bộ. `OPENCODE_BASE_URL` (mặc định `http://127.0.0.1:4096`) là biến tùy chọn khi runtime, không thuộc 8 biến lõi của đồ án.
 
 ---
 
@@ -97,12 +97,14 @@ traceleaf/
 │   ├── cost_engine.py           # công thức 4.1–4.4 (Phase 3)
 │   ├── budget_alert.py          # 3 tầng cảnh báo + circuit breaker (Phase 4)
 │   ├── eval_worker.py           # worker NLI/judge bất đồng bộ (Phase 4)
+│   ├── history_report.py        # materialized view báo cáo lịch sử và benchmark
+│   ├── data_integrity.py        # kiểm tra toàn vẹn snapshot và demo cách ly
 │   └── dashboard.py             # dashboard Flask + SSE realtime (Phase 7, ĐÃ CÓ)
 ├── pipelines/
 │   ├── model_report.js          # $percentile theo mô hình (Phase 5, ĐÃ CÓ)
 │   └── trace_tree.js            # tái lập cây trace (Phase 5, ĐÃ CÓ)
 ├── templates/
-│   └── dashboard.html           # UI dashboard 7 trang (Phase 7, ĐÃ CÓ)
+│   └── dashboard.html           # UI dashboard 9 trang
 ├── static/
 │   ├── dashboard.css            # style ops-console Light-first + dark mode (Phase 7)
 │   └── dashboard.js             # fetch JSON + SSE realtime + router hash (Phase 7)
@@ -113,6 +115,8 @@ traceleaf/
 │   ├── test_eval_worker.py      (Phase 4b, ĐÃ CÓ)
 │   ├── test_dashboard.py        (Phase 7, ĐÃ CÓ)
 │   ├── test_dashboard_regressions.py
+│   ├── test_history_report.py   # báo cáo lịch sử và API cách ly
+│   ├── test_data_integrity.py   # kiểm thử đối soát snapshot
 │   ├── test_run_dashboard.py
 │   └── test_budget_alert.py     (Phase 4, ĐÃ CÓ)
 └── results/                     # kết quả chạy phục vụ báo cáo (Phase 5–6)
@@ -154,12 +158,16 @@ DB_NAME=traceleaf
 RANDOM_SEED=42
 BUDGET_LIMIT_USD=5.0
 ALERT_THRESHOLDS=0.5,0.8,1.0     # 50% / 80% / 100%
-CIRCUIT_BREAKER_MAX_SPANS=50     # > 50 span/trace → ngắt
+CIRCUIT_BREAKER_MAX_SPANS=50     # ≥ 50 span OK/trace → ngắt
 JUDGE_SAMPLE_RATE=0.10           # LLM-as-a-Judge lấy mẫu 10%
 NLI_MODEL_NAME=mock-nli-v1
+
+# Tùy chọn
+OPENROUTER_API_KEY=
+ENABLE_EXTERNAL_EVAL=false
 ```
 
-`config.py` export các hằng đã parse (tuple thresholds, float limit…). Mọi module chỉ import từ đây. P7 dashboard không thêm biến `.env` (port qua CLI `--port`, mặc định 5000).
+Tám biến đầu là lõi; hai biến cuối tùy chọn. Jev mặc định tắt với `ENABLE_EXTERNAL_EVAL=false`, cần bật rõ ràng và có key. Evaluation và semantic có hạn mức riêng, mỗi luồng tối đa 3 yêu cầu/60 giây/process. Bật Jev gửi telemetry ra ngoài; demo/CI dùng mock deterministic. Dashboard chỉ bind loopback; mọi POST phải là JSON, có `X-TraceLeaf-Request: 1`; Origin nếu có phải khớp. Đây không phải xác thực. Port qua CLI `--port`, mặc định 5000.
 
 ### 5.2. `mongo/01_collections.js` — schema validator
 
@@ -394,6 +402,19 @@ Quy tắc ánh xạ (tên trường theo API v2 thật, đã đối chiếu v2.0
 - **1 tool part trong `content[]` = 1 span TOOL** (`operation_name: "execute_tool"`): `name` = tên tool, `io.input/output` = state input/output của tool, `parent_span_id` = span LLM sinh ra nó, `status.code: "ERROR"` nếu `state.status == "error"`.
 - **Đối chiếu chi phí (điểm nhấn báo cáo):** OpenCode tự tính cost từng message → lưu vào `io.metadata.opencode_reported_cost`; sau khi `cost_engine` chạy, so sánh và log chênh lệch — chứng minh công thức 4.1–4.4 đúng trên dữ liệu thật (chênh lệch chỉ đến từ bảng giá, nêu rõ trong báo cáo). Yêu cầu: seed thêm dòng `model_pricing` cho model mà OpenCode đang dùng.
 - Span ghi với `evaluations.status: "pending"` → eval_worker (5.6.3) pickup và chấm **nội dung thật** qua change streams như thường lệ.
+
+### 5.11. `history_report.py` — báo cáo lịch sử materialized
+
+Tổng hợp tất cả span theo ngày UTC, workspace của trace cha, loại span, provider, model và evaluator vào collection dẫn xuất `history_daily` bằng `$out`. `POST /api/history/refresh` làm mới toàn bộ theo yêu cầu; `GET /api/history` chỉ đọc kết quả và lọc ngày/workspace/loại span/provider/model. Span chưa tính phí được đếm riêng; chất lượng được tách theo evaluator. Báo cáo có độ trễ tới lần làm mới, không bảo đảm snapshot nguồn tại một thời điểm và không thay sổ chi phí.
+
+`history_daily` có validator riêng và không thuộc 4 collection P1. P5 vẫn gồm 5 chỉ mục nguồn; báo cáo dẫn xuất không thêm index phụ. `python -m src.history_report --benchmark --output results/history_report.sample.json` đo đối chứng trên database tạm, không thay đổi DB ứng dụng.
+
+### 5.12. `data_integrity.py` — kiểm tra toàn vẹn chỉ đọc
+
+`POST /api/integrity/check` kiểm tra snapshot dữ liệu còn lưu, gồm tổng trace/span, span thiếu trace cha, báo cáo `history_daily`, dữ liệu chưa hoàn tất và đối chiếu ngân sách. Kết quả phân biệt khớp, cần làm mới, chênh lệch và thiếu bằng chứng; không sửa nguồn. Không có ledger charge nên không kết luận ngân sách đúng/sai theo chu kỳ từ tổng span.
+
+`python -m src.data_integrity --demo --output results/data_integrity.sample.json` sinh các tình huống đối soát trong database tạm, không ghi DB ứng dụng.
+
 
 ---
 
