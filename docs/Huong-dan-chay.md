@@ -8,7 +8,7 @@
 | Thành phần | Yêu cầu | Ghi chú |
 |---|---|---|
 | MongoDB Community | ≥ 7.0, **single-node replica set** (`replSetName: rs0`) | Change Streams không chạy trên standalone |
-| Python | 3.12 + venv có sẵn `.venv` | `pip install -r requirements.txt` |
+| Python | 3.12; tạo `.venv` nếu chưa có | `pip install -r requirements.txt` |
 | mongosh | khuyến nghị, **không bắt buộc** | Thiếu thì `run_demo.py` tự fallback qua pymongo |
 | Node + OpenCode | tùy chọn (chế độ dùng thật) | `npm install -g opencode@2.0.26` + `opencode serve` |
 
@@ -23,12 +23,16 @@ mongosh --quiet --eval "db.hello().isWritablePrimary"   # phải trả true (n�
 
 ```powershell
 cd D:\traceleaf
+if (!(Test-Path .venv)) { py -3.12 -m venv .venv }
 .venv\Scripts\python -m pip install -r requirements.txt
-Copy-Item .env.example .env          # sửa MONGO_URI nếu cần
-.venv\Scripts\python -c "from src.config import MONGO_URI; print(MONGO_URI)"
+if (!(Test-Path .env)) { Copy-Item .env.example .env }
 ```
 
+Sửa `.env` nếu cần. Khi đổi tên database, giữ tên trong `MONGO_URI` và `DB_NAME` nhất quán; script mongosh dùng database trong URI.
+
 ## 3. Nạp dữ liệu demo (P1)
+
+> **Cảnh báo:** chạy toàn bộ `run_demo.py` hoặc riêng `--step 1` sẽ xóa database đích rồi tạo lại. Chỉ dùng với database demo riêng, không dùng dữ liệu cần giữ.
 
 ```powershell
 .venv\Scripts\python run_demo.py --step 1
@@ -40,10 +44,12 @@ Nếu có mongosh, tương đương: `00_reset.js` → `01_collections.js` → `
 ## 4. Demo end-to-end (P6)
 
 ```powershell
-.venv\Scripts\python run_demo.py            # trọn 10 bước, ~1 phút, checklist bước 9 phải ALL PASS
-.venv\Scripts\python run_demo.py --step 3   # chạy riêng 1 bước để debug
-.venv\Scripts\python -m pytest tests/ -q    # 76 tests (tự skip phần DB nếu Mongo chưa chạy)
+.venv\Scripts\python run_demo.py            # trọn kịch bản; bước 10 OpenCode là tùy chọn
+.venv\Scripts\python run_demo.py --step 3   # chạy riêng bước khi dữ liệu tiền đề đã có
+.venv\Scripts\python -m pytest tests/ -q    # cần xem cả kết quả pass và skip
 ```
+
+Test bị skip vì thiếu MongoDB không chứng minh luồng database đã đạt.
 
 Kết quả mẫu mỗi bước lưu ở `results/*.sample.json` (chỉ file `*.sample.json` mới được commit).
 
@@ -90,7 +96,7 @@ Lưu ý semantics: usage mỗi message của OpenCode là **cộng dồn** — k
 .venv\Scripts\python run_demo.py            # khôi phục đầy đủ dữ liệu demo bất cứ lúc nào (reset deterministic seed 42)
 ```
 
-DB đang ở chế độ dùng thật (đã xóa traces/spans/alerts demo, budget về 0) — chạy lại demo để lấy dữ liệu mẫu.
+Lệnh trên xóa database đích trước khi nạp lại; không dùng để khôi phục dữ liệu live cần giữ.
 
 ## 8. Biến môi trường
 
