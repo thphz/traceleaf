@@ -173,6 +173,7 @@ Công thức (đánh số theo báo cáo):
 2. Tra `model_pricing`: `model_pattern` khớp regex tên mô hình VÀ `effective_from ≤ start_time < effective_to (hoặc null)`.
 3. Tính `T_uncached = input_tokens − cache_read_tokens`; áp (4.2), (4.3), (4.1); `$round` 5 chữ số thập phân.
 4. `$set cost_usd` trên span; `$inc` `total_cost_usd` và các trường `total_tokens.*` trên trace cha. Ngoại lệ tách lớp: `cost_engine` import `budget_alert` để ghi span, trace, budget và alerts trong cùng transaction.
+Span đã charge nhưng được collector cập nhật giữ `_applied_cost_usd`/`_applied_usage`; transaction chỉ áp dụng delta vào trace và ngân sách, không cộng lại toàn bộ khoản mới. Khoản giảm giữ lịch sử cảnh báo/breaker; trường hợp legacy đã mất dấu contribution cần đối soát thủ công.
 
 **Case kiểm chứng (unit test):** span gpt-4o với `input = 2100, cache_read = 1536, output = 420, reasoning = 0`, bảng giá mẫu mục B2.2:
 `T_uncached = 564` → `C_input = (564×2.50 + 1536×1.25)/10⁶ = 0.00333` → `C_output = 420×10/10⁶ = 0.0042` → **`C_span ≈ 0.00753 USD`**.

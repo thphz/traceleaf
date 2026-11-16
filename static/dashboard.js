@@ -715,7 +715,7 @@ async function openTrace(id, targetSpanId = null, targetTab = null) {
   if (!ov) return;
   ov.style.display = "flex";
 
-  $("wfTree").innerHTML = `<div class="loading-state">Đang nạp dữ liệu Waterfall cho ${id}…</div>`;
+  $("wfTree").innerHTML = `<div class="loading-state">Đang nạp dữ liệu Waterfall cho ${escapeHtml(id)}…</div>`;
   $("inspectorBody").innerHTML = `<div class="empty-inspector"><span>Đang nạp thông tin span…</span></div>`;
 
   try {

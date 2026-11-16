@@ -183,24 +183,39 @@ def apply_span(span_id: str, *, _breaker_reason: Any = _UNSET) -> float:
         trace = DB.traces.find_one({"_id": trace_id}, session=session)
         if not trace or not trace.get("workspace_id"):
             raise ValueError(f"trace '{trace_id}' missing or has no workspace")
+        applied_cost = current.get("_applied_cost_usd", 0.0)
+        applied_usage = current.get("_applied_usage") or {}
+        delta = cost - applied_cost
         DB.spans.update_one(
             {"_id": span_id},
-            {"$set": {"cost_usd": cost, "pricing_id": str(pricing["_id"]) if pricing else None}},
+            {"$set": {"cost_usd": cost, "pricing_id": str(pricing["_id"]) if pricing else None,
+                      "_applied_cost_usd": cost, "_applied_usage": usage}},
             session=session,
         )
         DB.traces.update_one(
             {"_id": trace_id},
             {"$inc": {
-                "total_cost_usd": cost,
-                "total_tokens.input": _get_int(usage, "input_tokens"),
-                "total_tokens.output": _get_int(usage, "output_tokens"),
-                "total_tokens.cache_read": _get_int(usage, "cache_read_tokens"),
-                "total_tokens.cache_write": _get_int(usage, "cache_write_tokens"),
-                "total_tokens.reasoning": _get_int(usage, "reasoning_tokens"),
+                "total_cost_usd": delta,
+                "total_tokens.input": _get_int(usage, "input_tokens") - _get_int(applied_usage, "input_tokens"),
+                "total_tokens.output": _get_int(usage, "output_tokens") - _get_int(applied_usage, "output_tokens"),
+                "total_tokens.cache_read": _get_int(usage, "cache_read_tokens") - _get_int(applied_usage, "cache_read_tokens"),
+                "total_tokens.cache_write": _get_int(usage, "cache_write_tokens") - _get_int(applied_usage, "cache_write_tokens"),
+                "total_tokens.reasoning": _get_int(usage, "reasoning_tokens") - _get_int(applied_usage, "reasoning_tokens"),
             }}, session=session,
         )
-        budget_alert.charge(str(trace["workspace_id"]), cost, trace_id=str(trace_id),
-                            _db=DB, _session=session, _breaker_reason=reason)
+        workspace = str(trace["workspace_id"])
+        if delta < 0:
+            result = DB.budgets.update_one(
+                {"workspace_id": workspace}, {"$inc": {"current_spend_usd": delta}}, session=session,
+            )
+            if result.matched_count == 0:
+                raise ValueError(f"Unknown workspace: {workspace}")
+            # Preserve fired alerts and breaker state; corrections do not reset policy.
+            if reason:
+                budget_alert.trip(workspace, reason, _db=DB, _session=session)
+        else:
+            budget_alert.charge(workspace, delta, trace_id=str(trace_id),
+                                _db=DB, _session=session, _breaker_reason=reason)
         return cost
 
     with DB.client.start_session() as session:
@@ -210,10 +225,14 @@ def apply_span(span_id: str, *, _breaker_reason: Any = _UNSET) -> float:
 def recompute_trace(trace_id: str) -> None:
     """Reconcile cost against a transaction snapshot, conflicting with concurrent applies."""
     def recompute(session):
-        total = sum(float(s["cost_usd"]) for s in DB.spans.find(
-            {"trace_id": trace_id, "cost_usd": {"$type": "number"}},
-            {"cost_usd": 1}, session=session,
-        ))
+        total = 0.0
+        for span in DB.spans.find(
+            {"trace_id": trace_id},
+            {"cost_usd": 1, "_applied_cost_usd": 1}, session=session,
+        ):
+            amount = span.get("_applied_cost_usd", span.get("cost_usd"))
+            if isinstance(amount, (int, float)):
+                total += float(amount)
         DB.traces.update_one({"_id": trace_id}, {"$set": {"total_cost_usd": round(total, 5)}},
                              session=session)
 
@@ -235,16 +254,8 @@ def process_trace(trace_id: str) -> dict[str, Any]:
     total = 0.0
     if pending:
         reason = budget_alert.breaker_reason(str(trace_id))
-        no_usage_ids = [s["_id"] for s in pending if not s.get("usage")]
-        if no_usage_ids and reason is None:
-            DB.spans.update_many(
-                {"_id": {"$in": no_usage_ids}, "cost_usd": None},
-                {"$set": {"cost_usd": 0.0, "pricing_id": None}},
-            )
         unpriced_seen: set[tuple[str, Any]] = set()
         for s in pending:
-            if not s.get("usage") and reason is None:
-                continue
             model_key = (_extract_model(s), _ensure_aware(s.get("start_time")).date())
             if s.get("usage") and model_key in unpriced_seen:
                 continue

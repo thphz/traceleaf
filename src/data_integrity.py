@@ -193,10 +193,18 @@ def scan_integrity(db, *, workspace: str | None = None) -> dict[str, Any]:
         budgets = _consume(db.budgets.find({'workspace_id': workspace} if workspace is not None else {}, {'workspace_id': 1, 'current_spend_usd': 1, 'cycle_start': 1, 'cycle_end': 1}, session=session))
         history_rows, invalid, raw = [], [], []
         if catalog == 'compatible':
-            scope = {} if workspace is None else {'$or': [{'_id': 'metadata'}, {'doc_type': 'metadata'}, {'workspace_id': workspace}]}
+            scope = {} if workspace is None else {'$or': [{'_id': 'metadata'}, {'doc_type': 'metadata'}, {'workspace_id': workspace}, {'_id.workspace_id': workspace}]}
             history_rows = _consume(db[history.HISTORY_COLLECTION].find(scope, session=session))
             invalid_query = {'$and': [scope, {'$nor': [history.VALIDATOR]}]} if scope else {'$nor': [history.VALIDATOR]}
             invalid = _consume(db[history.HISTORY_COLLECTION].find(invalid_query, {'_id': 1, 'workspace_id': 1}, session=session))
+            invalid_ids = {str(row.get('_id')) for row in invalid}
+            for row in history_rows:
+                key = row.get('_id')
+                if row.get('doc_type') != 'bucket' or not isinstance(key, dict) or str(key) in invalid_ids:
+                    continue
+                if any((_iso(row.get(field)) != _iso(key.get(field)) if field == 'day'
+                        else row.get(field) != key.get(field)) for field in history.DIMENSIONS):
+                    invalid.append({'_id': key, 'workspace_id': row.get('workspace_id')})
             if not invalid and any(r.get('_id') == 'metadata' and r.get('doc_type') == 'metadata' for r in history_rows):
                 hp = history.build_bucket_pipeline()
                 if workspace is not None:

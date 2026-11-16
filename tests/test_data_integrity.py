@@ -2,7 +2,7 @@
 import json
 import sys
 import threading
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from uuid import uuid4
 
 import pytest
@@ -219,6 +219,37 @@ def test_history_invalid_document_is_scoped(seeded):
     seeded.history_daily.update_one({"_id": doc["_id"]}, {"$set": {"input_tokens": "invalid"}}, bypass_document_validation=True)
     assert "history_schema_incompatible" in checks(scan(seeded))["history_consistency"]["reason_codes"]
     assert checks(scan(seeded, "ws_integrity_a"))["history_consistency"]["status"] == "MATCH"
+
+
+@pytest.mark.parametrize("field", history.DIMENSIONS)
+def test_history_bucket_dimensions_must_match_id(seeded, field):
+    bucket = seeded.history_daily.find_one({"doc_type": "bucket", "workspace_id": "ws_integrity_a", "span_kind": "LLM"})
+    original = bucket[field]
+    if field == "day":
+        changed = original + timedelta(days=1)
+    elif field == "workspace_id":
+        changed = "ws_integrity_b"
+    elif field == "span_kind":
+        changed = "AGENT"
+    else:
+        changed = "different" if original != "different" else "another"
+    seeded.history_daily.update_one({"_id": bucket["_id"]}, {"$set": {field: changed}})
+    assert seeded.history_daily.count_documents({"$nor": [history.VALIDATOR]}) == 0
+
+    for workspace in (None, "ws_integrity_a"):
+        result = checks(scan(seeded, workspace))["history_consistency"]
+        assert result["status"] == "INSUFFICIENT_EVIDENCE"
+        assert result["reason_codes"] == ["history_schema_incompatible"]
+        assert any(item["entity_id"] == str(bucket["_id"]) for item in result["details"])
+    if field == "workspace_id":
+        result = checks(scan(seeded, "ws_integrity_b"))["history_consistency"]
+        assert result["status"] == "INSUFFICIENT_EVIDENCE"
+        assert any(item["entity_id"] == str(bucket["_id"]) for item in result["details"])
+    else:
+        assert checks(scan(seeded, "ws_integrity_b"))["history_consistency"]["status"] == "MATCH"
+    unrelated = checks(scan(seeded, "unrelated"))["history_consistency"]
+    assert unrelated["status"] == "MATCH"
+    assert unrelated["details"] == []
 
 
 def test_history_missing_bucket_and_nonfinite_stored_cost(seeded):

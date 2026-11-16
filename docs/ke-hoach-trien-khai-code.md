@@ -279,6 +279,7 @@ def apply_span(span_id: str) -> float:
     # Tra giá, nếu thiếu báo lỗi và giữ span chưa tính để chạy lại.
     # Transaction MongoDB ghi span, $inc trace/tokens, budget và alerts cùng lúc.
     # Replica set hoặc mongos bắt buộc; lần chạy lại không cộng trùng.
+    # Span được sửa giữ _applied_cost_usd/_applied_usage; chỉ áp dụng delta tiền/token nguyên tử.
 
 def recompute_trace(trace_id: str) -> None:  # đối chiếu: tổng span == total_cost_usd trace
 ```
@@ -412,6 +413,7 @@ Tổng hợp tất cả span theo ngày UTC, workspace của trace cha, loại s
 ### 5.12. `data_integrity.py` — kiểm tra toàn vẹn chỉ đọc
 
 `POST /api/integrity/check` kiểm tra snapshot dữ liệu còn lưu, gồm tổng trace/span, span thiếu trace cha, báo cáo `history_daily`, dữ liệu chưa hoàn tất và đối chiếu ngân sách. Kết quả phân biệt khớp, cần làm mới, chênh lệch và thiếu bằng chứng; không sửa nguồn. Không có ledger charge nên không kết luận ngân sách đúng/sai theo chu kỳ từ tổng span.
+Dimension của bucket materialized phải khớp giữa `_id` và field top-level (ngày được chuẩn hóa UTC); giá trị mâu thuẫn trả thiếu bằng chứng với `history_schema_incompatible`, kể cả khi tổng chi phí không đổi.
 
 `python -m src.data_integrity --demo --output results/data_integrity.sample.json` sinh các tình huống đối soát trong database tạm, không ghi DB ứng dụng.
 

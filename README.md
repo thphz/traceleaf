@@ -147,6 +147,7 @@ C_span ~ 0.00753 USD  (unit test assert +-1e-5)
 Làm tròn **5 chữ số thập phân**, dung sai đối chiếu trace `1e-6`.
 
 Tính phí cần MongoDB replica set hoặc mongos: span, tổng trace, ngân sách và cảnh báo được ghi trong cùng transaction. Span đã có `cost_usd` từ phiên bản cũ được coi là đã tính; nếu dữ liệu cũ từng ghi dở, cần đối chiếu và phục hồi thủ công.
+Khi OpenCode cập nhật usage/model của span đã tính phí, hệ thống giữ contribution đã áp dụng và chỉ cập nhật chênh lệch chi phí/token trong transaction. Khoản giảm không xóa cảnh báo đã phát hoặc tự đóng/mở lại breaker; dữ liệu cũ từng mất dấu khoản đã charge cần đối soát thủ công.
 
 ---
 
@@ -316,6 +317,7 @@ Dashboard chỉ bind loopback. Mọi POST phải dùng JSON và header `X-TraceL
 9. **Toàn vẹn dữ liệu** — kiểm tra chỉ đọc theo workspace hoặc toàn hệ thống; xem chi tiết và xuất JSON kết quả đang xem.
 
 Trung tâm đối soát phân biệt **khớp**, **cần làm mới**, **chênh lệch cần kiểm tra** và **chưa đủ dữ liệu kết luận**. Các kết quả dựa trên dữ liệu còn lưu tại một snapshot, không tự sửa dữ liệu. Ngân sách không có sổ charge nên không thể chứng nhận đúng/sai theo chu kỳ từ tổng span; orphan không thể quy về một workspace khi thiếu trace cha.
+Đối soát lịch sử kiểm tra cả dimension trong `_id` và các field top-level dùng để lọc/hiển thị, không xác nhận khớp khi hai biểu diễn này mâu thuẫn.
 
 ```powershell
 .venv\Scripts\python -m src.data_integrity --demo --output results/data_integrity.sample.json

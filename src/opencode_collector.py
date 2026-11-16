@@ -358,45 +358,53 @@ def collect(base_url: str, session_id: str | None = None) -> list[str]:
     trace_id = f"tr_oc_{session_id}"
     messages = _get_messages(base_url, session_id)
     trace, spans = _build_trace(session, messages, trace_id)
-    existing_trace = DB.traces.find_one({"_id": trace_id})
-    if existing_trace:
-        trace["total_tokens"] = existing_trace.get("total_tokens", trace["total_tokens"])
-        trace["total_cost_usd"] = existing_trace.get("total_cost_usd", trace["total_cost_usd"])
-        trace["has_hallucination"] = bool(existing_trace.get("has_hallucination", False))
+    def persist(mongo_session):
+        existing_trace = DB.traces.find_one({"_id": trace_id}, session=mongo_session)
+        replacement = dict(trace)
+        if existing_trace:
+            replacement["total_tokens"] = existing_trace.get("total_tokens", replacement["total_tokens"])
+            replacement["total_cost_usd"] = existing_trace.get("total_cost_usd", replacement["total_cost_usd"])
+            replacement["has_hallucination"] = bool(existing_trace.get("has_hallucination", False))
 
-    if spans:
-        if hasattr(DB.spans, "find"):
-            existing_spans = {d["_id"]: d for d in DB.spans.find({"trace_id": trace_id})}
-        else:
-            existing_spans = {
-                s["_id"]: d
-                for s in spans
-                if (d := DB.spans.find_one({"_id": s["_id"]})) is not None
-            }
-        for s in spans:
+        existing_spans = {
+            s["_id"]: s
+            for s in DB.spans.find({"trace_id": trace_id}, session=mongo_session)
+        }
+        updated_spans = []
+        for original in spans:
+            s = dict(original)
             old = existing_spans.get(s["_id"])
-            if not old:
-                continue
-            if (
-                isinstance(old.get("cost_usd"), (int, float))
-                and old.get("usage") == s.get("usage")
-                and old.get("model_config") == s.get("model_config")
-            ):
-                s["cost_usd"] = old["cost_usd"]
-                if "pricing_id" in old:
-                    s["pricing_id"] = old["pricing_id"]
-            if (old.get("evaluations") or {}).get("status") == "completed" and old.get("io") == s.get("io"):
-                s["evaluations"] = old["evaluations"]
+            if old:
+                if "_applied_cost_usd" in old:
+                    s["_applied_cost_usd"] = old["_applied_cost_usd"]
+                    s["_applied_usage"] = old.get("_applied_usage") or {}
+                elif isinstance(old.get("cost_usd"), (int, float)):
+                    s["_applied_cost_usd"] = old["cost_usd"]
+                    s["_applied_usage"] = old.get("usage") or {}
+                if (isinstance(old.get("cost_usd"), (int, float))
+                        and old.get("usage") == s.get("usage")
+                        and old.get("model_config") == s.get("model_config")
+                        and (old.get("start_time").replace(tzinfo=timezone.utc)
+                             if old.get("start_time") and old["start_time"].tzinfo is None
+                             else old.get("start_time")) == s.get("start_time")):
+                    s["cost_usd"] = old["cost_usd"]
+                    if "pricing_id" in old:
+                        s["pricing_id"] = old["pricing_id"]
+                if (old.get("evaluations") or {}).get("status") == "completed" and old.get("io") == s.get("io"):
+                    s["evaluations"] = old["evaluations"]
+            updated_spans.append(s)
+        if updated_spans:
+            replacement["has_hallucination"] = any(
+                bool(((s.get("evaluations") or {}).get("hallucination") or {}).get("flag"))
+                for s in updated_spans
+            )
+        DB.traces.replace_one({"_id": trace_id}, replacement, upsert=True, session=mongo_session)
+        if updated_spans:
+            ops = [pymongo.ReplaceOne({"_id": s["_id"]}, s, upsert=True) for s in updated_spans]
+            DB.spans.bulk_write(ops, ordered=False, session=mongo_session)
 
-        trace["has_hallucination"] = any(
-            bool(((s.get("evaluations") or {}).get("hallucination") or {}).get("flag"))
-            for s in spans
-        )
-    DB.traces.replace_one({"_id": trace_id}, trace, upsert=True)
-    if spans:
-        # Ghi hàng loạt theo quy ước §10.2 — idempotent nhờ _id oc_*
-        ops = [pymongo.ReplaceOne({"_id": s["_id"]}, s, upsert=True) for s in spans]
-        DB.spans.bulk_write(ops, ordered=False)
+    with DB.client.start_session() as mongo_session:
+        mongo_session.with_transaction(persist, write_concern=pymongo.write_concern.WriteConcern("majority"))
     return [trace_id]
 
 
